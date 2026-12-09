@@ -1,8 +1,9 @@
-// The fight takes place where Link stands, with the world hidden and everything else frozen
+// The fight takes place on the ground where Link stood, closed in by darkness, with everything else frozen
 #include <algorithm>
 #include <utility>
 
 #include "Arena.h"
+#include "BattleMusic.h"
 #include "Combat.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
@@ -16,25 +17,12 @@ extern "C" {
 #include "variables.h"
 #include "soh/framebuffer_effects.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
-#include "src/overlays/actors/ovl_En_Test/z_en_test.h"
 #include "src/overlays/actors/ovl_En_Wf/z_en_wf.h"
 #include "src/overlays/actors/ovl_En_Zf/z_en_zf.h"
-#include "src/overlays/actors/ovl_En_Mb/z_en_mb.h"
 #include "src/overlays/actors/ovl_En_Rd/z_en_rd.h"
 #include "src/overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "src/overlays/actors/ovl_En_Dekubaba/z_en_dekubaba.h"
-#include "src/overlays/actors/ovl_En_Tite/z_en_tite.h"
-#include "src/overlays/actors/ovl_En_Firefly/z_en_firefly.h"
-#include "objects/object_sk2/object_sk2.h"
-#include "objects/object_wf/object_wf.h"
-#include "objects/object_zf/object_zf.h"
-#include "objects/object_mb/object_mb.h"
-#include "objects/object_rd/object_rd.h"
-#include "objects/object_ik/object_ik.h"
-#include "objects/object_dekubaba/object_dekubaba.h"
-#include "objects/object_st/object_st.h"
-#include "objects/object_tite/object_tite.h"
-#include "objects/object_firefly/object_firefly.h"
+#include "src/overlays/actors/ovl_En_Okuta/z_en_okuta.h"
 extern PlayState* gPlayState;
 int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
@@ -49,19 +37,19 @@ constexpr int ZOOM_FRAMES = 18;
 constexpr int ARRIVE_FRAMES = 10;
 constexpr int FADE_FRAMES = 8;
 constexpr float FOE_DISTANCE = 140.0f;
-
-// z_en_st.h does not compile as C++; this is the start of EnSt
-struct SkulltulaStart {
-    Actor actor;
-    SkelAnime skelAnime;
-};
+constexpr float MELEE_DISTANCE = 60.0f;
+constexpr int LUNGE_FRAMES = 22;
 
 struct Fighter {
     Actor* actor = nullptr;
+    const EnemyDef* def = nullptr;
     bool alive = true;
     Vec3f slot = {};
-    float height = 0.0f;
     float step = 0.0f;
+    float stepTarget = 0.0f;
+    bool attacking = false;
+    int hitTimer = -1;
+    bool dies = false;
 
     // Put back if the actor survives
     PosRot home;
@@ -78,11 +66,11 @@ struct Fighter {
     EnDekubabaActionFunc babaAction;
     s16 babaStem[3];
     CollisionPoly* babaFloor;
+    Vec3f okutaHeadScale;
 };
 
 static Stage sStage = Stage::NONE;
 static int sTimer = 0;
-static int sAttacker = -1;
 static std::vector<Fighter> sFighters;
 static std::vector<std::pair<Actor*, ActorFunc>> sHidden;
 static bool sInArena = false;
@@ -90,12 +78,17 @@ static bool sInArena = false;
 static Vec3f sLinkPos;
 static s16 sYaw;
 static s16 sCamId = SUBCAM_NONE;
-static s16 sPrevHideRoom;
 static u8 sPrevSunMoonDisabled;
 static SkelAnime sLinkSkelAnime;
 static s32 sLinkModelGroup;
 static u8 sLinkModelAnimType;
 static s32 sStanceModelGroup;
+
+static bool sGuarding = false;
+static bool sLinkActing = false;
+static int sLungeFoe = -1;
+static int sLungeTimer = 0;
+static float sLungeStep = 0.0f;
 
 // A point on the arena floor, measured from Link towards the enemies and to the right of the screen
 static Vec3f ArenaPoint(float forward, float right, float up) {
@@ -106,70 +99,41 @@ static Vec3f ArenaPoint(float forward, float right, float up) {
     return point;
 }
 
-static SkelAnime* SkelAnimeOf(Actor* actor) {
-    switch (actor->id) {
-        case ACTOR_EN_TEST:
-            return &((EnTest*)actor)->skelAnime;
-        case ACTOR_EN_WF:
-            return &((EnWf*)actor)->skelAnime;
-        case ACTOR_EN_ZF:
-            return &((EnZf*)actor)->skelAnime;
-        case ACTOR_EN_MB:
-            return &((EnMb*)actor)->skelAnime;
-        case ACTOR_EN_RD:
-            return &((EnRd*)actor)->skelAnime;
-        case ACTOR_EN_IK:
-            return &((EnIk*)actor)->skelAnime;
-        case ACTOR_EN_DEKUBABA:
-            return &((EnDekubaba*)actor)->skelAnime;
-        case ACTOR_EN_ST:
-            return &((SkulltulaStart*)actor)->skelAnime;
-        case ACTOR_EN_TITE:
-            return &((EnTite*)actor)->skelAnime;
-        case ACTOR_EN_FIREFLY:
-            return &((EnFirefly*)actor)->skelAnime;
-        default:
-            return nullptr;
+static float GroundBelow(Vec3f point) {
+    CollisionPoly* poly;
+    s32 bgId;
+    point.y += 80.0f;
+    float ground = BgCheck_EntityRaycastFloor3(&gPlayState->colCtx, &poly, &bgId, &point);
+    return (ground == BGCHECK_Y_MIN || fabsf(ground - sLinkPos.y) > 100.0f) ? sLinkPos.y : ground;
+}
+
+static void PlayIdle(Fighter& fighter, float morph) {
+    AnimationHeader* idle = (AnimationHeader*)fighter.def->idleAnim;
+    if (idle != nullptr) {
+        Animation_Change(fighter.skelAnime, idle, fighter.def->idleSpeed, 0.0f, Animation_GetLastFrame(idle),
+                         ANIMMODE_LOOP, morph);
     }
 }
 
-static void Loop(SkelAnime* skelAnime, const char* animation) {
-    Animation_PlayLoop(skelAnime, (AnimationHeader*)animation);
-}
-
-// Each enemy's idle, and whatever it takes to make a dormant one stand up
+// Whatever it takes to make a dormant or hidden enemy stand up
 static void PoseFoe(Fighter& fighter) {
     Actor* actor = fighter.actor;
-    SkelAnime* skelAnime = fighter.skelAnime;
+
+    if (fighter.def->scale > 0.0f) {
+        Actor_SetScale(actor, fighter.def->scale);
+    } else if (actor->scale.x == 0.0f || actor->scale.y == 0.0f) {
+        Actor_SetScale(actor, std::max({ actor->scale.x, actor->scale.y, actor->scale.z }));
+    }
 
     switch (actor->id) {
-        case ACTOR_EN_TEST:
-            Actor_SetScale(actor, 0.015f);
-            Loop(skelAnime, gStalfosMiddleGuardAnim);
-            break;
-        case ACTOR_EN_WF:
-            Actor_SetScale(actor, actor->params == 0 ? 0.0075f : 0.01f);
-            Loop(skelAnime, gWolfosWaitingAnim);
-            break;
         case ACTOR_EN_ZF: {
             EnZf* zf = (EnZf*)actor;
             fighter.zfAlpha = zf->alpha;
             fighter.zfSheathed = zf->swordSheathed;
             zf->alpha = actor->shape.shadowAlpha = 255;
             zf->swordSheathed = false;
-            Loop(skelAnime, gZfCryingAnim);
             break;
         }
-        case ACTOR_EN_MB:
-            Loop(skelAnime, actor->params == 0 ? gEnMbClubStandStillClubDownAnim : gEnMbSpearStandStillAnim);
-            break;
-        case ACTOR_EN_RD:
-            Loop(skelAnime, gGibdoRedeadIdleAnim);
-            break;
-        case ACTOR_EN_IK:
-            Loop(skelAnime, object_ik_Anim_00DD50);
-            skelAnime->playSpeed = 0.0f;
-            break;
         case ACTOR_EN_DEKUBABA: {
             EnDekubaba* baba = (EnDekubaba*)actor;
             fighter.babaAction = baba->actionFunc;
@@ -182,34 +146,36 @@ static void PoseFoe(Fighter& fighter) {
             baba->stemSectionAngle[1] = -0x31C7;
             baba->stemSectionAngle[2] = -0x5555;
             Actor_SetScale(actor, baba->size * 0.01f);
-            Loop(skelAnime, gDekuBabaFastChompAnim);
             break;
         }
-        case ACTOR_EN_ST:
-            fighter.height = 25.0f;
-            Loop(skelAnime, object_st_Anim_000304);
+        case ACTOR_EN_OKUTA: {
+            EnOkuta* okuta = (EnOkuta*)actor;
+            fighter.okutaHeadScale = okuta->headScale;
+            okuta->headScale = { 1.0f, 1.0f, 1.0f };
             break;
-        case ACTOR_EN_TITE:
-            Loop(skelAnime, object_tite_Anim_0012E4);
-            break;
-        case ACTOR_EN_FIREFLY:
-            fighter.height = 45.0f;
-            Loop(skelAnime, gKeeseFlyAnim);
-            break;
+        }
     }
+    PlayIdle(fighter, 0.0f);
+}
+
+static Vec3f FoePosition(const Fighter& fighter) {
+    Vec3f pos = fighter.slot;
+    float distance = Math_Vec3f_DistXZ(&pos, &sLinkPos);
+    float closeIn = distance > MELEE_DISTANCE ? fighter.step * (distance - MELEE_DISTANCE) / distance : 0.0f;
+
+    pos.x += (sLinkPos.x - pos.x) * closeIn;
+    pos.z += (sLinkPos.z - pos.z) * closeIn;
+    return pos;
 }
 
 static void PlaceFoe(Fighter& fighter) {
     Actor* actor = fighter.actor;
     s16 yaw = Math_Vec3f_Yaw(&fighter.slot, &sLinkPos);
-    Vec3f pos = fighter.slot;
-
-    pos.x += (sLinkPos.x - pos.x) * fighter.step * 0.35f;
-    pos.z += (sLinkPos.z - pos.z) * fighter.step * 0.35f;
+    Vec3f pos = FoePosition(fighter);
 
     actor->shape.rot.x = actor->shape.rot.z = 0;
     actor->shape.rot.y = actor->world.rot.y = yaw;
-    actor->floorHeight = sLinkPos.y;
+    actor->floorHeight = pos.y;
     actor->floorPoly = GET_PLAYER(gPlayState)->actor.floorPoly;
 
     if (actor->id == ACTOR_EN_DEKUBABA) {
@@ -222,9 +188,44 @@ static void PlaceFoe(Fighter& fighter) {
         pos.z += Math_CosS(yaw) * 17.0f * size;
         pos.y += 40.0f * size;
     } else {
-        pos.y += fighter.height;
+        actor->home.pos = pos;
+        pos.y += fighter.def->height;
     }
     actor->world.pos = actor->prevPos = actor->focus.pos = pos;
+}
+
+static LinkAnimationHeader* LinkAnim(const char* name) {
+    return (LinkAnimationHeader*)name;
+}
+
+static LinkAnimationHeader* StanceAnim() {
+    Player* player = GET_PLAYER(gPlayState);
+    if (sGuarding && GetBody().Has(ARM_RIGHT)) {
+        return LinkAnim(gPlayerAnim_link_anchor_waitR_defense_wait);
+    }
+    if (player->modelAnimType == PLAYER_ANIMTYPE_1 || player->modelAnimType == PLAYER_ANIMTYPE_2) {
+        return LinkAnim(gPlayerAnim_link_anchor_waitR);
+    }
+    if (player->modelAnimType == PLAYER_ANIMTYPE_3) {
+        return LinkAnim(gPlayerAnim_link_fighter_waitR_long);
+    }
+    return LinkAnim(gPlayerAnim_link_normal_waitR_free);
+}
+
+static void PlayStance(float morph) {
+    Player* player = GET_PLAYER(gPlayState);
+    LinkAnimationHeader* stance = StanceAnim();
+    LinkAnimation_Change(gPlayState, &player->skelAnime, stance, 1.0f, 0.0f, Animation_GetLastFrame(stance),
+                         ANIMMODE_LOOP, morph);
+    sLinkActing = false;
+}
+
+static void PlayLinkOnce(const char* name) {
+    Player* player = GET_PLAYER(gPlayState);
+    LinkAnimationHeader* anim = LinkAnim(name);
+    LinkAnimation_Change(gPlayState, &player->skelAnime, anim, 1.0f, 0.0f, Animation_GetLastFrame(anim), ANIMMODE_ONCE,
+                         -3.0f);
+    sLinkActing = true;
 }
 
 static void PoseLink() {
@@ -244,15 +245,8 @@ static void PoseLink() {
     player->stateFlags1 &= ~PLAYER_STATE1_SHIELDING;
     sStanceModelGroup = modelGroup;
     Player_SetModelGroup(player, modelGroup);
-
-    // The stance Link takes while locked on
-    const char* stance = gPlayerAnim_link_normal_waitR_free;
-    if (player->modelAnimType == PLAYER_ANIMTYPE_1 || player->modelAnimType == PLAYER_ANIMTYPE_2) {
-        stance = gPlayerAnim_link_anchor_waitR;
-    } else if (player->modelAnimType == PLAYER_ANIMTYPE_3) {
-        stance = gPlayerAnim_link_fighter_waitR_long;
-    }
-    LinkAnimation_PlayLoop(gPlayState, &player->skelAnime, (LinkAnimationHeader*)stance);
+    sGuarding = false;
+    PlayStance(0.0f);
 
     player->linearVelocity = player->actor.speedXZ = 0.0f;
     player->actor.shape.rot.x = player->actor.shape.rot.z = 0;
@@ -260,6 +254,24 @@ static void PoseLink() {
     player->headLimbRot = {};
     player->upperLimbRot = {};
     player->invincibilityTimer = 0;
+}
+
+static void PlaceLink() {
+    Player* player = GET_PLAYER(gPlayState);
+    Vec3f pos = sLinkPos;
+    s16 yaw = sYaw;
+
+    if (sLungeFoe >= 0 && sLungeFoe < (int)sFighters.size()) {
+        Vec3f foe = FoePosition(sFighters[sLungeFoe]);
+        float distance = Math_Vec3f_DistXZ(&sLinkPos, &foe);
+        float reach = distance > MELEE_DISTANCE ? sLungeStep * (distance - MELEE_DISTANCE) / distance : 0.0f;
+        pos.x += (foe.x - pos.x) * reach;
+        pos.z += (foe.z - pos.z) * reach;
+        yaw = Math_Vec3f_Yaw(&sLinkPos, &foe);
+    }
+
+    player->actor.world.pos = player->actor.prevPos = pos;
+    player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = yaw;
 }
 
 static bool IsFighter(Actor* actor) {
@@ -281,6 +293,8 @@ static void EnterArena() {
     sLinkPos = player->actor.world.pos;
     sYaw = Math_Vec3f_Yaw(&sLinkPos, &sFighters[0].actor->world.pos);
     sInArena = true;
+    sLungeFoe = -1;
+    sLungeStep = 0.0f;
 
     for (int i = 0; i < count; i++) {
         Fighter& fighter = sFighters[i];
@@ -293,9 +307,10 @@ static void EnterArena() {
         fighter.flags = actor->flags;
         fighter.floorHeight = actor->floorHeight;
         fighter.floorPoly = actor->floorPoly;
-        fighter.skelAnime = SkelAnimeOf(actor);
+        fighter.skelAnime = SkelAnimeOf(actor, *fighter.def);
         fighter.savedSkelAnime = *fighter.skelAnime;
         fighter.slot = ArenaPoint(FOE_DISTANCE, (i - (count - 1) * 0.5f) * 75.0f, 0.0f);
+        fighter.slot.y = GroundBelow(fighter.slot);
 
         actor->flags |= ACTOR_FLAG_UPDATE_CULLING_DISABLED | ACTOR_FLAG_DRAW_CULLING_DISABLED;
         PoseFoe(fighter);
@@ -303,15 +318,14 @@ static void EnterArena() {
     }
     PoseLink();
 
+    // Floors such as bridges and platforms are actors too, so those stay
     ForEachActor([player](Actor* actor) {
-        if (actor != &player->actor && !IsFighter(actor) && actor->draw != nullptr) {
+        if (actor != &player->actor && actor->category != ACTORCAT_BG && !IsFighter(actor) && actor->draw != nullptr) {
             sHidden.push_back({ actor, actor->draw });
             actor->draw = nullptr;
         }
     });
 
-    sPrevHideRoom = VREG(94);
-    VREG(94) = 1;
     sPrevSunMoonDisabled = gPlayState->envCtx.sunMoonDisabled;
     gPlayState->envCtx.sunMoonDisabled = true;
 
@@ -320,6 +334,7 @@ static void EnterArena() {
         Play_ChangeCameraStatus(gPlayState, CAM_ID_MAIN, CAM_STAT_WAIT);
         Play_ChangeCameraStatus(gPlayState, sCamId, CAM_STAT_ACTIVE);
     }
+    Sfx_PlaySfxCentered(NA_SE_IT_SWORD_PICKOUT);
 }
 
 static void LeaveArena() {
@@ -358,6 +373,8 @@ static void LeaveArena() {
                 baba->actionFunc = fighter.babaAction;
                 baba->boundFloor = fighter.babaFloor;
                 std::copy(fighter.babaStem, fighter.babaStem + 3, baba->stemSectionAngle);
+            } else if (actor->id == ACTOR_EN_OKUTA) {
+                ((EnOkuta*)actor)->headScale = fighter.okutaHeadScale;
             }
         }
     });
@@ -367,8 +384,9 @@ static void LeaveArena() {
     player->skelAnime = sLinkSkelAnime;
     Player_SetModelGroup(player, sLinkModelGroup);
     player->modelAnimType = sLinkModelAnimType;
+    player->actor.world.pos = player->actor.prevPos = sLinkPos;
+    player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = sYaw;
 
-    VREG(94) = sPrevHideRoom;
     gPlayState->envCtx.sunMoonDisabled = sPrevSunMoonDisabled;
 
     if (sCamId != SUBCAM_NONE) {
@@ -387,7 +405,7 @@ static void UpdateCamera() {
     float away = 1.0f;
     if (sStage == Stage::ARRIVE) {
         float left = 1.0f - static_cast<float>(sTimer) / ARRIVE_FRAMES;
-        away += left * left * 0.8f;
+        away += left * left * 0.4f;
     }
 
     // Two or three foes need a little more room
@@ -399,16 +417,55 @@ static void UpdateCamera() {
     Play_CameraSetFov(gPlayState, sCamId, 60.0f);
 }
 
-void Begin(const std::vector<Actor*>& foes) {
+void Begin(const std::vector<Actor*>& foes, Music music) {
     sFighters.clear();
     for (Actor* actor : foes) {
         Fighter fighter;
         fighter.actor = actor;
+        fighter.def = FindEnemy(actor);
         sFighters.push_back(fighter);
     }
-    sAttacker = -1;
     sStage = Stage::ZOOM;
     sTimer = 0;
+    Sfx_PlaySfxCentered(NA_SE_EV_FANTOM_WARP_L);
+    BattleMusic::Start(music);
+}
+
+static void UpdateLunge() {
+    if (sLungeFoe < 0) {
+        return;
+    }
+    sLungeTimer++;
+    Math_SmoothStepToF(&sLungeStep, sLungeTimer < LUNGE_FRAMES / 2 ? 1.0f : 0.0f, 0.5f, 0.2f, 0.01f);
+    if (sLungeTimer >= LUNGE_FRAMES && sLungeStep <= 0.0f) {
+        sLungeFoe = -1;
+    }
+}
+
+static void UpdateHits() {
+    for (Fighter& fighter : sFighters) {
+        if (fighter.hitTimer < 0 || !fighter.alive) {
+            continue;
+        }
+        if (fighter.hitTimer-- > 0) {
+            continue;
+        }
+        Actor_SetColorFilter(fighter.actor, 0x4000, 255, 0, 8);
+        if (fighter.dies) {
+            fighter.alive = false;
+            Actor_Kill(fighter.actor);
+        }
+    }
+}
+
+// A foe whose death blow has not landed yet when the fight ends
+static void FlushHits() {
+    for (Fighter& fighter : sFighters) {
+        if (fighter.alive && fighter.dies) {
+            fighter.alive = false;
+            Actor_Kill(fighter.actor);
+        }
+    }
 }
 
 void Update() {
@@ -439,13 +496,15 @@ void Update() {
     // Changing equipment on the pause screen must not put the sword away
     Player_SetModelGroup(GET_PLAYER(gPlayState), sStanceModelGroup);
 
-    for (int i = 0; i < static_cast<int>(sFighters.size()); i++) {
-        Fighter& fighter = sFighters[i];
+    UpdateHits();
+    UpdateLunge();
+    for (Fighter& fighter : sFighters) {
         if (fighter.alive) {
-            Math_SmoothStepToF(&fighter.step, i == sAttacker ? 1.0f : 0.0f, 0.4f, 0.25f, 0.02f);
+            Math_SmoothStepToF(&fighter.step, fighter.stepTarget, 0.4f, 0.12f, 0.01f);
             PlaceFoe(fighter);
         }
     }
+    PlaceLink();
     UpdateCamera();
 }
 
@@ -458,31 +517,102 @@ bool IsReady() {
 }
 
 void Leave() {
-    sAttacker = -1;
+    FlushHits();
     sStage = Stage::FADE_OUT;
     sTimer = 0;
+    BattleMusic::Stop();
 }
 
 void Reset(bool restore) {
     if (restore) {
+        FlushHits();
         LeaveArena();
-    } else if (sInArena) {
+        BattleMusic::Stop();
+    } else {
         sInArena = false;
         sCamId = SUBCAM_NONE;
-        VREG(94) = sPrevHideRoom;
         sHidden.clear();
+        BattleMusic::Forget();
     }
     sFighters.clear();
     sStage = Stage::NONE;
 }
 
-void SetAttacker(int foe) {
-    sAttacker = foe;
+void OnEvent(Event event, int foe) {
+    if (!sInArena) {
+        return;
+    }
+
+    switch (event) {
+        case Event::SWORD:
+            PlayLinkOnce(gPlayerAnim_link_fighter_normal_kiru);
+            break;
+        case Event::SHIELD_STRIKE:
+        case Event::SHIELD_BASH:
+            PlayLinkOnce(gPlayerAnim_link_normal_defense_kiru);
+            break;
+        case Event::KICK:
+            PlayLinkOnce(gPlayerAnim_link_normal_box_kick);
+            break;
+        case Event::HEADBUTT:
+            PlayLinkOnce(gPlayerAnim_link_fighter_front_jump);
+            break;
+        case Event::JUMP_SLASH:
+            PlayLinkOnce(gPlayerAnim_link_fighter_jump_kiru);
+            break;
+        case Event::GUARD:
+            sGuarding = true;
+            PlayLinkOnce(gPlayerAnim_link_anchor_waitR2defense);
+            break;
+        case Event::PARRY:
+        case Event::BLOCKED:
+            PlayLinkOnce(gPlayerAnim_link_anchor_defense_hit);
+            break;
+        case Event::DODGE:
+            PlayLinkOnce(gPlayerAnim_link_fighter_backturn_jump);
+            break;
+        case Event::HURT:
+            PlayLinkOnce(gPlayerAnim_link_normal_front_hit);
+            break;
+        default:
+            return;
+    }
+
+    bool lunges = event == Event::SWORD || event == Event::SHIELD_STRIKE || event == Event::SHIELD_BASH ||
+                  event == Event::KICK || event == Event::HEADBUTT || event == Event::JUMP_SLASH;
+    if (lunges && foe >= 0) {
+        sLungeFoe = foe;
+        sLungeTimer = 0;
+    }
 }
 
-void FlashFoe(int foe) {
-    if (sInArena && sFighters[foe].alive) {
-        Actor_SetColorFilter(sFighters[foe].actor, 0x4000, 255, 0, 8);
+void UpdateDefend(int attacker, int timer, int impact) {
+    for (int i = 0; i < static_cast<int>(sFighters.size()); i++) {
+        Fighter& fighter = sFighters[i];
+        fighter.stepTarget = i == attacker ? 1.0f : 0.0f;
+
+        AnimationHeader* attack = (AnimationHeader*)fighter.def->attackAnim;
+        if (i != attacker || fighter.attacking || attack == nullptr || !sInArena || !fighter.alive) {
+            continue;
+        }
+
+        // Start the swing so that the blow lands on the impact frame
+        float lastFrame = Animation_GetLastFrame(attack);
+        float hitFrame = fighter.def->hitFrame < 0.0f ? lastFrame : fighter.def->hitFrame;
+        float speed = hitFrame > impact ? hitFrame / impact : 1.0f;
+        if (timer >= impact - static_cast<int>(hitFrame / speed)) {
+            Animation_Change(fighter.skelAnime, attack, speed, 0.0f, lastFrame, ANIMMODE_ONCE, -3.0f);
+            fighter.attacking = true;
+        }
+    }
+}
+
+void SetGuarding(bool guarding) {
+    if (sGuarding != guarding) {
+        sGuarding = guarding;
+        if (sInArena && !sLinkActing) {
+            PlayStance(-4.0f);
+        }
     }
 }
 
@@ -517,7 +647,6 @@ static void SetDeathFlags(Actor* actor) {
             // Only the second of the pair opens the doors
             if (actor->params >= ENZF_TYPE_LIZALFOS_MINIBOSS_A && !OtherMinibossLizalfos(actor)) {
                 flag = ((EnZf*)actor)->clearFlag;
-                func_800F5B58();
             }
             break;
         case ACTOR_EN_RD:
@@ -536,15 +665,17 @@ static void SetDeathFlags(Actor* actor) {
     }
 }
 
-void KillFoe(int foe) {
+void HitFoe(int foe, bool killed, int delay) {
     Fighter& fighter = sFighters[foe];
     if (!fighter.alive) {
         return;
     }
-    fighter.alive = false;
-    SetDeathFlags(fighter.actor);
-    GameInteractor_ExecuteOnEnemyDefeat(fighter.actor);
-    Actor_Kill(fighter.actor);
+    if (killed && !fighter.dies) {
+        fighter.dies = true;
+        SetDeathFlags(fighter.actor);
+        GameInteractor_ExecuteOnEnemyDefeat(fighter.actor);
+    }
+    fighter.hitTimer = delay;
 }
 
 // Called where the game would have updated the actor
@@ -562,12 +693,18 @@ static void FreezeActors(void* actorRef, bool* result) {
     Player* player = GET_PLAYER(gPlayState);
 
     if (actor == &player->actor) {
-        LinkAnimation_Update(gPlayState, &player->skelAnime);
+        if (LinkAnimation_Update(gPlayState, &player->skelAnime) && sLinkActing) {
+            PlayStance(-6.0f);
+        }
         return;
     }
     for (Fighter& fighter : sFighters) {
-        if (fighter.alive && fighter.actor == actor) {
-            SkelAnime_Update(fighter.skelAnime);
+        if (!fighter.alive || fighter.actor != actor) {
+            continue;
+        }
+        if (SkelAnime_Update(fighter.skelAnime) && fighter.attacking) {
+            fighter.attacking = false;
+            PlayIdle(fighter, -6.0f);
         }
     }
 }
@@ -577,34 +714,35 @@ static void FreezeActors(void* actorRef, bool* result) {
 // OPEN_DISPS only links correctly outside a namespace
 using namespace FearHunger::Arena;
 
-static Vtx MakeVertex(float x, float z, u8 red, u8 green, u8 blue) {
+static Vtx MakeVertex(float x, float y, float z) {
     Vtx vertex = {};
     vertex.v.ob[0] = static_cast<short>(x);
+    vertex.v.ob[1] = static_cast<short>(y);
     vertex.v.ob[2] = static_cast<short>(z);
-    vertex.v.cn[0] = red;
-    vertex.v.cn[1] = green;
-    vertex.v.cn[2] = blue;
     vertex.v.cn[3] = 255;
     return vertex;
 }
 
-// A round stone floor fading into the dark
-static void DrawFloor() {
+// A black drum around the fight: the ground inside stays, everything beyond is dark
+static void DrawDarkness() {
     if (!sInArena) {
         return;
     }
 
-    constexpr int SIDES = 12;
-    static Vtx vertices[1 + SIDES * 2];
+    constexpr int SIDES = 16;
+    constexpr float RADIUS = 400.0f;
+    constexpr int TOP = 1 + SIDES;
+    static Vtx vertices[2 + SIDES * 2];
     static bool built = false;
 
     if (!built) {
         built = true;
-        vertices[0] = MakeVertex(0, 0, 92, 80, 70);
+        vertices[0] = MakeVertex(0, -300, 0);
+        vertices[TOP] = MakeVertex(0, 450, 0);
         for (int i = 0; i < SIDES; i++) {
             float angle = i * 2.0f * M_PI / SIDES;
-            vertices[1 + i] = MakeVertex(sinf(angle) * 170, cosf(angle) * 170, 52, 45, 40);
-            vertices[1 + SIDES + i] = MakeVertex(sinf(angle) * 290, cosf(angle) * 290, 0, 0, 0);
+            vertices[1 + i] = MakeVertex(sinf(angle) * RADIUS, -300, cosf(angle) * RADIUS);
+            vertices[TOP + 1 + i] = MakeVertex(sinf(angle) * RADIUS, 450, cosf(angle) * RADIUS);
         }
     }
 
@@ -622,18 +760,19 @@ static void DrawFloor() {
     gDPSetRenderMode(POLY_OPA_DISP++, G_RM_ZB_OPA_SURF, G_RM_ZB_OPA_SURF2);
     gDPSetCombineMode(POLY_OPA_DISP++, G_CC_SHADE, G_CC_SHADE);
     gSPClearGeometryMode(POLY_OPA_DISP++, G_LIGHTING | G_CULL_BOTH | G_FOG);
-    gSPSetGeometryMode(POLY_OPA_DISP++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
+    gSPSetGeometryMode(POLY_OPA_DISP++, G_ZBUFFER | G_SHADE);
 
     Matrix_Translate(center.x, center.y, center.z, MTXMODE_NEW);
     gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-    gSPVertex(POLY_OPA_DISP++, reinterpret_cast<uintptr_t>(vertices), 1 + SIDES * 2, 0);
+    gSPVertex(POLY_OPA_DISP++, reinterpret_cast<uintptr_t>(vertices), 2 + SIDES * 2, 0);
 
     for (int i = 0; i < SIDES; i++) {
-        int inner = 1 + i;
-        int innerNext = 1 + (i + 1) % SIDES;
-        gSP1Triangle(POLY_OPA_DISP++, 0, inner, innerNext, 0);
-        gSP2Triangles(POLY_OPA_DISP++, inner, inner + SIDES, innerNext + SIDES, 0, inner, innerNext + SIDES, innerNext,
-                      0);
+        int bottom = 1 + i;
+        int bottomNext = 1 + (i + 1) % SIDES;
+        int top = TOP + 1 + i;
+        int topNext = TOP + 1 + (i + 1) % SIDES;
+        gSP2Triangles(POLY_OPA_DISP++, bottom, bottomNext, topNext, 0, bottom, topNext, top, 0);
+        gSP2Triangles(POLY_OPA_DISP++, 0, bottomNext, bottom, 0, TOP, top, topNext, 0);
     }
 
     CLOSE_DISPS(gfxCtx);
@@ -686,7 +825,7 @@ static void DrawTransition() {
 
 static void RegisterArena() {
     COND_HOOK(ShouldActorUpdate, true, FreezeActors);
-    COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawFloor);
+    COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawDarkness);
     COND_HOOK(OnPlayDrawEnd, true, DrawTransition);
 }
 

@@ -1,8 +1,10 @@
 // Hooks the turn-based combat and limb loss into the game, for adult Link only
+#include <algorithm>
 #include <memory>
 #include <vector>
 
 #include "Arena.h"
+#include "Enemies.h"
 #include "Combat.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Notification/Notification.h"
@@ -14,6 +16,7 @@ extern "C" {
 #include "macros.h"
 #include "functions.h"
 #include "variables.h"
+#include "src/overlays/actors/ovl_En_Okuta/z_en_okuta.h"
 extern PlayState* gPlayState;
 void Player_UseItem(PlayState* play, Player* player, s32 item);
 s8 Player_ItemToItemAction(s32 item);
@@ -28,6 +31,9 @@ static std::unique_ptr<Battle> sBattle;
 static bool sEnabled = true;
 static int sCooldown = 0;
 static int sStickHeld = 0;
+static Actor* sAmbusher = nullptr;
+static int sAmbushTimer = 0;
+static int sHitDelay = 0;
 
 const Battle* GetBattle() {
     return Arena::IsReady() ? sBattle.get() : nullptr;
@@ -35,44 +41,6 @@ const Battle* GetBattle() {
 
 const Body& GetBody() {
     return sBody;
-}
-
-static const EnemyStats* StatsFor(s16 actorId) {
-    static const EnemyStats stalfos = { "Stalfos", 100, 12, 30 };
-    static const EnemyStats wolfos = { "Wolfos", 70, 10, 20 };
-    static const EnemyStats lizalfos = { "Lizalfos", 70, 10, 25 };
-    static const EnemyStats moblin = { "Moblin", 90, 12, 20 };
-    static const EnemyStats redead = { "ReDead", 90, 14, 10 };
-    static const EnemyStats knuckle = { "Iron Knuckle", 160, 24, 50 };
-    static const EnemyStats baba = { "Deku Baba", 40, 8, 10 };
-    static const EnemyStats skulltula = { "Skulltula", 50, 8, 10 };
-    static const EnemyStats tektite = { "Tektite", 40, 8, 10 };
-    static const EnemyStats keese = { "Keese", 20, 4, 0 };
-
-    switch (actorId) {
-        case ACTOR_EN_TEST:
-            return &stalfos;
-        case ACTOR_EN_WF:
-            return &wolfos;
-        case ACTOR_EN_ZF:
-            return &lizalfos;
-        case ACTOR_EN_MB:
-            return &moblin;
-        case ACTOR_EN_RD:
-            return &redead;
-        case ACTOR_EN_IK:
-            return &knuckle;
-        case ACTOR_EN_DEKUBABA:
-            return &baba;
-        case ACTOR_EN_ST:
-            return &skulltula;
-        case ACTOR_EN_TITE:
-            return &tektite;
-        case ACTOR_EN_FIREFLY:
-            return &keese;
-        default:
-            return nullptr;
-    }
 }
 
 static void PlaySound(Sound sound) {
@@ -123,7 +91,7 @@ static bool CanStartBattle(Player* player) {
                      PLAYER_STATE1_CLIMBING_LADDER | PLAYER_STATE1_HANGING_OFF_LEDGE | PLAYER_STATE1_JUMPING |
                      PLAYER_STATE1_FREEFALL;
 
-    return sEnabled && sCooldown == 0 && gSaveContext.health > 0 && GameInteractor::IsPlayerInControl() &&
+    return sEnabled && gSaveContext.health > 0 && GameInteractor::IsPlayerInControl() &&
            !GameInteractor::IsGameplayPaused() && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF &&
            !(player->stateFlags1 & busy) && (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND);
 }
@@ -133,11 +101,7 @@ static int StickDirection(const ::Input* pad) {
 }
 
 static bool CanFight(Player* player, Actor* actor, float distance, float height) {
-    // The Iron Knuckle that is Nabooru has a story fight of her own
-    if (actor->id == ACTOR_EN_IK && (actor->params & 0xFF) == 0) {
-        return false;
-    }
-    return StatsFor(actor->id) != nullptr && actor->init == nullptr && actor->update != nullptr &&
+    return FindEnemy(actor) != nullptr && actor->init == nullptr && actor->update != nullptr &&
            actor->draw != nullptr && actor->colChkInfo.health > 0 &&
            Actor_WorldDistXZToActor(&player->actor, actor) <= distance &&
            ABS(actor->world.pos.y - player->actor.world.pos.y) <= height;
@@ -154,40 +118,80 @@ static std::vector<Actor*> EnemiesNear(Player* player) {
     return nearby;
 }
 
-// One enemy close by starts the fight, and others in sight of it join
-static void LookForEnemy(Player* player) {
-    std::vector<Actor*> nearby = EnemiesNear(player);
-    std::vector<Actor*> foes;
-
-    for (Actor* actor : nearby) {
-        if (CanFight(player, actor, 200.0f, 120.0f)) {
-            foes.push_back(actor);
-            break;
-        }
-    }
-    if (foes.empty()) {
-        return;
-    }
-    for (Actor* actor : nearby) {
-        if (foes.size() < MAX_FOES && actor != foes[0] && (actor->flags & ACTOR_FLAG_ATTENTION_ENABLED) &&
-            CanFight(player, actor, 400.0f, 150.0f)) {
+static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
+    for (Actor* actor : EnemiesNear(player)) {
+        if (foes.size() < MAX_FOES && std::find(foes.begin(), foes.end(), actor) == foes.end() &&
+            (actor->flags & ACTOR_FLAG_ATTENTION_ENABLED) && CanFight(player, actor, 400.0f, 150.0f)) {
             foes.push_back(actor);
         }
     }
 
     std::vector<EnemyStats> stats;
+    Music music = Music::NORMAL;
     for (Actor* actor : foes) {
-        stats.push_back(*StatsFor(actor->id));
+        const EnemyDef* def = FindEnemy(actor);
+        stats.push_back(def->stats);
+        if (def->music == Music::BOSS) {
+            music = Music::BOSS;
+        }
     }
 
-    sBattle = std::make_unique<Battle>(sBody, stats,
-                                       [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; });
+    sBattle = std::make_unique<Battle>(
+        sBody, stats, [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; }, ambush);
     // Still holding forward from running must not move the cursor
     sStickHeld = StickDirection(&gPlayState->state.input[0]);
     player->linearVelocity = 0.0f;
     player->actor.speedXZ = 0.0f;
-    Arena::Begin(foes);
-    PlaySound(Sound::TELL);
+    Arena::Begin(foes, music);
+}
+
+// One enemy close by starts the fight, and others in sight of it join
+static void LookForEnemy(Player* player) {
+    if (sAmbusher != nullptr) {
+        Actor* ambusher = sAmbusher;
+        sAmbusher = nullptr;
+        if (CanFight(player, ambusher, 2000.0f, 400.0f)) {
+            StartBattle(player, { ambusher }, true);
+            return;
+        }
+    }
+
+    for (Actor* actor : EnemiesNear(player)) {
+        if (CanFight(player, actor, 200.0f, 120.0f)) {
+            StartBattle(player, { actor }, false);
+            return;
+        }
+    }
+}
+
+static Actor* NearestOctorok(Actor* near) {
+    Actor* nearest = nullptr;
+    float best = 1500.0f;
+
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_ENEMY].head; actor != nullptr; actor = actor->next) {
+        float distance = Actor_WorldDistXZToActor(near, actor);
+        if (actor->id == ACTOR_EN_OKUTA && actor->params == 0 && distance < best) {
+            nearest = actor;
+            best = distance;
+        }
+    }
+    return nearest;
+}
+
+// A seed that hits Link drags him into a fight with the Octorok that spat it, which strikes first
+static void WatchForSeeds(void* actorRef, bool* result) {
+    Actor* actor = static_cast<Actor*>(actorRef);
+    if (actor->id != ACTOR_EN_OKUTA || actor->params != 0x10 || sBattle != nullptr || !LINK_IS_ADULT) {
+        return;
+    }
+
+    Player* player = GET_PLAYER(gPlayState);
+    ColliderCylinder& collider = ((EnOkuta*)actor)->collider;
+    if ((collider.base.atFlags & AT_HIT) && !(collider.base.atFlags & AT_BOUNCED) &&
+        collider.base.at == &player->actor) {
+        sAmbusher = NearestOctorok(actor);
+        sAmbushTimer = 90;
+    }
 }
 
 static Input ReadInput(const ::Input* pad) {
@@ -203,6 +207,10 @@ static Input ReadInput(const ::Input* pad) {
     return input;
 }
 
+static bool IsMeleeEvent(Event event) {
+    return event == Event::SWORD || event == Event::SHIELD_STRIKE || event == Event::KICK || event == Event::HEADBUTT;
+}
+
 static void RunBattle(Player* player) {
     std::vector<int> before;
     for (const Foe& foe : sBattle->Foes()) {
@@ -211,19 +219,26 @@ static void RunBattle(Player* player) {
 
     StepResult result = sBattle->Step(ReadInput(&gPlayState->state.input[0]));
     PlaySound(result.sound);
+    if (result.event != Event::NONE) {
+        Arena::OnEvent(result.event, result.foe);
+        // A plain attack lands once Link reaches the foe; skills and counters land on the spot
+        sHitDelay = IsMeleeEvent(result.event) ? 10 : 0;
+    }
 
     for (int i = 0; i < static_cast<int>(before.size()); i++) {
         const Foe& foe = sBattle->Foes()[i];
         if (foe.hp < before[i]) {
-            Arena::FlashFoe(i);
-            if (!foe.Alive()) {
-                Arena::KillFoe(i);
-            }
+            Arena::HitFoe(i, !foe.Alive(), sHitDelay);
         }
     }
 
     Phase phase = sBattle->GetPhase();
-    Arena::SetAttacker(phase == Phase::DEFEND || phase == Phase::DEFEND_RESULT ? sBattle->Attacker() : -1);
+    if (phase == Phase::DEFEND) {
+        Arena::UpdateDefend(sBattle->Attacker(), sBattle->Timer(), sBattle->Impact());
+    } else {
+        Arena::UpdateDefend(-1, 0, 0);
+    }
+    Arena::SetGuarding(sBattle->IsGuarding());
     Arena::HighlightFoe(sBattle->SelectedFoe());
 
     if (result.damage > 0) {
@@ -291,9 +306,14 @@ static void OnFrame() {
 
     TestControls(&gPlayState->state.input[0]);
 
+    if (sAmbushTimer > 0 && --sAmbushTimer == 0) {
+        sAmbusher = nullptr;
+    }
+
     if (sCooldown > 0) {
         sCooldown--;
-    } else if (CanStartBattle(player)) {
+    }
+    if ((sCooldown == 0 || sAmbusher != nullptr) && CanStartBattle(player)) {
         LookForEnemy(player);
     }
 }
@@ -357,7 +377,9 @@ static void HideLostLimbs(va_list originalArgs) {
 static void RegisterCombat() {
     COND_HOOK(OnGameFrameUpdate, true, OnFrame);
     COND_HOOK(OnPlayerUpdate, true, PutAwayBlockedItem);
+    COND_HOOK(ShouldActorUpdate, true, WatchForSeeds);
     COND_HOOK(OnSceneInit, true, [](int16_t) {
+        sAmbusher = nullptr;
         Arena::Reset(false);
         EndBattle(40);
     });
@@ -369,6 +391,13 @@ static void RegisterCombat() {
 
     COND_VB_SHOULD(VB_PLAYER_OVERRIDE_LIMB_DRAW, true, { HideLostLimbs(args); });
     COND_VB_SHOULD(VB_PLAYER_OVERRIDE_LIMB_DRAW_PAUSE, true, { HideLostLimbs(args); });
+
+    COND_VB_SHOULD(VB_PLAY_LOW_HEALTH_ALARM, true, {
+        static f32 volume = 0.35f;
+        *should = false;
+        Audio_PlaySfxGeneral(NA_SE_SY_HITPOINT_ALARM, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale, &volume,
+                             &gSfxDefaultReverb);
+    });
 
     COND_VB_SHOULD(VB_CHANGE_HELD_ITEM_AND_USE_ITEM, true, {
         int32_t item = va_arg(args, int32_t);

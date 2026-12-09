@@ -1,0 +1,152 @@
+#include <vector>
+
+#include "Enemies.h"
+#include "soh/Enhancements/game-interactor/GameInteractor.h"
+#include "soh/ShipInit.hpp"
+
+extern "C" {
+#include "z64.h"
+#include "src/overlays/actors/ovl_En_Test/z_en_test.h"
+#include "src/overlays/actors/ovl_En_Wf/z_en_wf.h"
+#include "src/overlays/actors/ovl_En_Zf/z_en_zf.h"
+#include "src/overlays/actors/ovl_En_Mb/z_en_mb.h"
+#include "src/overlays/actors/ovl_En_Rd/z_en_rd.h"
+#include "src/overlays/actors/ovl_En_Ik/z_en_ik.h"
+#include "src/overlays/actors/ovl_En_Dekubaba/z_en_dekubaba.h"
+#include "src/overlays/actors/ovl_En_Tite/z_en_tite.h"
+#include "src/overlays/actors/ovl_En_Firefly/z_en_firefly.h"
+#include "src/overlays/actors/ovl_En_Okuta/z_en_okuta.h"
+#include "objects/object_sk2/object_sk2.h"
+#include "objects/object_wf/object_wf.h"
+#include "objects/object_zf/object_zf.h"
+#include "objects/object_mb/object_mb.h"
+#include "objects/object_rd/object_rd.h"
+#include "objects/object_ik/object_ik.h"
+#include "objects/object_dekubaba/object_dekubaba.h"
+#include "objects/object_tite/object_tite.h"
+#include "objects/object_firefly/object_firefly.h"
+#include "objects/object_okuta/object_okuta.h"
+}
+
+namespace FearHunger {
+
+static std::vector<EnemyDef> sEnemies;
+
+void RegisterEnemy(const EnemyDef& def) {
+    for (EnemyDef& existing : sEnemies) {
+        if (existing.actorId == def.actorId && existing.params == def.params) {
+            existing = def;
+            return;
+        }
+    }
+    sEnemies.push_back(def);
+}
+
+const EnemyDef* FindEnemy(Actor* actor) {
+    const EnemyDef* found = nullptr;
+
+    for (const EnemyDef& def : sEnemies) {
+        if (def.actorId != actor->id) {
+            continue;
+        }
+        if (def.params == actor->params) {
+            found = &def;
+            break;
+        }
+        if (def.params == ANY_PARAMS && found == nullptr) {
+            found = &def;
+        }
+    }
+    if (found != nullptr && found->canFight != nullptr && !found->canFight(actor)) {
+        return nullptr;
+    }
+    return found;
+}
+
+SkelAnime* SkelAnimeOf(Actor* actor, const EnemyDef& def) {
+    return reinterpret_cast<SkelAnime*>(reinterpret_cast<char*>(actor) + def.skelAnimeOffset);
+}
+
+static void RegisterVanillaEnemies() {
+    EnemyDef def;
+
+    def = { ACTOR_EN_TEST, ANY_PARAMS, { "Stalfos", 100, 12, 30 }, Music::NORMAL, offsetof(EnTest, skelAnime) };
+    def.idleAnim = gStalfosMiddleGuardAnim;
+    def.attackAnim = gStalfosDownSlashAnim;
+    def.hitFrame = 8.0f;
+    def.scale = 0.015f;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_WF, ANY_PARAMS, { "Wolfos", 70, 10, 20 }, Music::NORMAL, offsetof(EnWf, skelAnime) };
+    def.idleAnim = gWolfosWaitingAnim;
+    def.attackAnim = gWolfosSlashingAnim;
+    def.hitFrame = 10.0f;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_ZF, ANY_PARAMS, { "Lizalfos", 70, 10, 25 }, Music::NORMAL, offsetof(EnZf, skelAnime) };
+    def.idleAnim = gZfCryingAnim;
+    def.attackAnim = gZfSlashAnim;
+    def.hitFrame = 10.0f;
+    RegisterEnemy(def);
+    def.params = ENZF_TYPE_DINOLFOS;
+    def.stats = { "Dinolfos", 110, 16, 30 };
+    RegisterEnemy(def);
+    def.stats = { "Lizalfos", 110, 12, 30 };
+    def.music = Music::BOSS;
+    def.params = ENZF_TYPE_LIZALFOS_MINIBOSS_A;
+    RegisterEnemy(def);
+    def.params = ENZF_TYPE_LIZALFOS_MINIBOSS_B;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20 }, Music::NORMAL, offsetof(EnMb, skelAnime) };
+    def.idleAnim = gEnMbSpearStandStillAnim;
+    def.attackAnim = gEnMbSpearChargeAnim;
+    RegisterEnemy(def);
+    def.params = 0;
+    def.stats = { "Club Moblin", 140, 20, 40 };
+    def.idleAnim = gEnMbClubStandStillClubDownAnim;
+    def.attackAnim = gEnMbClubStrikeDownAnim;
+    def.hitFrame = 6.0f;
+    def.music = Music::BOSS;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_RD, ANY_PARAMS, { "ReDead", 90, 14, 10 }, Music::NORMAL, offsetof(EnRd, skelAnime) };
+    def.idleAnim = gGibdoRedeadIdleAnim;
+    def.attackAnim = gGibdoRedeadGrabStartAnim;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50 }, Music::BOSS, offsetof(EnIk, skelAnime) };
+    def.idleAnim = object_ik_Anim_00DD50;
+    def.idleSpeed = 0.0f;
+    def.attackAnim = gIronKnuckleVerticalAttackAnim;
+    def.hitFrame = 20.0f;
+    // Nabooru has a story fight of her own
+    def.canFight = [](Actor* actor) { return (actor->params & 0xFF) != 0; };
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_DEKUBABA, ANY_PARAMS, { "Deku Baba", 40, 8, 10 }, Music::NORMAL, offsetof(EnDekubaba, skelAnime) };
+    def.idleAnim = gDekuBabaFastChompAnim;
+    def.attackAnim = gDekuBabaPauseChompAnim;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10 }, Music::NORMAL, offsetof(EnTite, skelAnime) };
+    def.idleAnim = object_tite_Anim_0012E4;
+    def.attackAnim = object_tite_Anim_00083C;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_FIREFLY, ANY_PARAMS, { "Keese", 20, 4, 0 }, Music::NORMAL, offsetof(EnFirefly, skelAnime) };
+    def.idleAnim = gKeeseFlyAnim;
+    def.attackAnim = gKeeseFlyAnim;
+    def.height = 45.0f;
+    RegisterEnemy(def);
+
+    def = { ACTOR_EN_OKUTA, 0, { "Octorok", 40, 8, 0 }, Music::NORMAL, offsetof(EnOkuta, skelAnime) };
+    def.idleAnim = gOctorokFloatAnim;
+    def.attackAnim = gOctorokShootAnim;
+    def.hitFrame = 6.0f;
+    RegisterEnemy(def);
+}
+
+static RegisterShipInitFunc initFunc(RegisterVanillaEnemies);
+
+} // namespace FearHunger

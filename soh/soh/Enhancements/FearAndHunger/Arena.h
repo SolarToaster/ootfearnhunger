@@ -2,13 +2,16 @@
 
 #include <vector>
 
+#include "CombatLogic.h"
+#include "Enemies.h"
+
 struct Actor;
 
-// What a fight looks like: the zoom in, the dark arena, stances and camera
+// What a fight looks like: the zoom in, the arena, music, animations and camera
 namespace FearHunger::Arena {
 
 // Starts the blurred zoom. Fighters are moved once the screen is black
-void Begin(const std::vector<Actor*>& foes);
+void Begin(const std::vector<Actor*>& foes, Music music);
 // Once per game frame
 void Update();
 // From the first frame of the zoom until the world is back
@@ -20,10 +23,12 @@ void Leave();
 // Immediate, for when there is no time to fade. Pass false if the scene is already gone
 void Reset(bool restore);
 
-// -1 for nobody
-void SetAttacker(int foe);
+void OnEvent(Event event, int foe);
+// Each frame; attacker is -1 when nobody is attacking
+void UpdateDefend(int attacker, int timer, int impact);
+void SetGuarding(bool guarding);
 void HighlightFoe(int foe);
-void FlashFoe(int foe);
-void KillFoe(int foe);
+// Flashes the foe after delay frames, when the blow lands, and removes it if it died
+void HitFoe(int foe, bool killed, int delay);
 
 } // namespace FearHunger::Arena

@@ -54,9 +54,29 @@ enum class Phase {
 
 enum class Sound { NONE, CURSOR, CONFIRM, CANCEL, DENIED, SWING, HIT, PARRY, HURT, TELL };
 
+// What just happened, so it can be animated
+enum class Event {
+    NONE,
+    SWORD,
+    SHIELD_STRIKE,
+    KICK,
+    HEADBUTT,
+    GUARD,
+    JUMP_SLASH,
+    SHIELD_BASH,
+    FLEE,
+    FOE_ATTACK,
+    PARRY,
+    DODGE,
+    BLOCKED,
+    HURT,
+};
+
 struct StepResult {
     Sound sound = Sound::NONE;
     int damage = 0;
+    Event event = Event::NONE;
+    int foe = -1;
 };
 
 struct Option {
@@ -87,7 +107,8 @@ struct Foe {
 
 class Battle {
   public:
-    Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll);
+    // An ambush gives the enemies the first move
+    Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll, bool ambush = false);
 
     StepResult Step(const Input& input);
 
@@ -108,6 +129,9 @@ class Battle {
     // The foe the player is aiming at while choosing, or -1
     int SelectedFoe() const;
     std::string Intent(int foe) const;
+    bool IsGuarding() const {
+        return mGuarding;
+    }
     const std::string& Message() const {
         return mMessage;
     }
@@ -150,6 +174,7 @@ class Battle {
     bool mGuarding = false;
     bool mActionDone = false;
     bool mFled = false;
+    bool mAmbush = false;
     int mTimer = 0;
     int mImpact = 0;
     int mPressFrame = -1;
@@ -169,6 +194,7 @@ class Battle {
     void ChooseFoe(StepResult& result, int foe);
     std::string BasicAttackName() const;
     int BasicAttackDamage() const;
+    Event BasicAttackEvent() const;
     int HitChance(Target target) const;
 };
 

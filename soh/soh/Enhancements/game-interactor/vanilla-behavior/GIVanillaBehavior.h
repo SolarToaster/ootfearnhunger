@@ -2340,6 +2340,14 @@ typedef enum {
     // ```
     // #### `args`
     // - None
+    VB_PLAY_LOW_HEALTH_ALARM,
+
+    // #### `result`
+    // ```c
+    // true
+    // ```
+    // #### `args`
+    // - None
     VB_PLAY_MINUET_OF_FOREST_CS,
 
     // #### `result`

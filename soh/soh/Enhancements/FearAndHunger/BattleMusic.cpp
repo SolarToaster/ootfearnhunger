@@ -1,0 +1,100 @@
+// Battle music: the game's own tracks, or custom ones from a music pack in the mods folder.
+// Custom tracks are used when the pack has a folder named "battle" (normal fights) or "boss".
+#include <algorithm>
+#include <cctype>
+#include <string>
+#include <vector>
+
+#include "BattleMusic.h"
+#include "soh/Enhancements/audio/AudioCollection.h"
+#include "soh/Enhancements/game-interactor/GameInteractor.h"
+#include "soh/ShipUtils.h"
+
+extern "C" {
+#include "z64.h"
+#include "functions.h"
+extern char** sequenceMap;
+extern size_t sequenceMapSize;
+}
+
+namespace FearHunger::BattleMusic {
+
+static std::vector<uint16_t> sCustomNormal;
+static std::vector<uint16_t> sCustomBoss;
+static bool sScanned = false;
+static bool sPlaying = false;
+static u16 sPrevious = NA_BGM_DISABLED;
+
+static void ScanCustomTracks() {
+    sScanned = true;
+
+    for (auto& [seqId, info] : AudioCollection::Instance->GetAllSequences()) {
+        if (info.canBeReplaced || seqId >= sequenceMapSize + 0xF || sequenceMap[seqId] == nullptr) {
+            continue;
+        }
+
+        std::string path = sequenceMap[seqId];
+        std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return std::tolower(c); });
+
+        if (path.find("/boss/") != std::string::npos) {
+            sCustomBoss.push_back(seqId);
+        } else if (path.find("/battle/") != std::string::npos) {
+            sCustomNormal.push_back(seqId);
+        }
+    }
+}
+
+static uint16_t Pick(const std::vector<uint16_t>& tracks) {
+    return tracks[static_cast<size_t>(ShipUtils::RandomDouble() * tracks.size()) % tracks.size()];
+}
+
+static uint16_t ChooseTrack(Music music) {
+    if (!sScanned) {
+        ScanCustomTracks();
+    }
+
+    const std::vector<uint16_t>& custom = music == Music::BOSS ? sCustomBoss : sCustomNormal;
+    if (!custom.empty()) {
+        return Pick(custom);
+    }
+
+    std::vector<uint16_t> game = { NA_BGM_ENEMY };
+    if (music == Music::BOSS) {
+        game = { NA_BGM_MINI_BOSS, NA_BGM_BOSS, NA_BGM_FIRE_BOSS };
+    }
+    return AudioCollection::Instance->GetReplacementSequence(Pick(game));
+}
+
+static void StopPlayer(u8 player) {
+    Audio_QueueSeqCmd(0x100000FF | (player << 24) | (10 << 16));
+}
+
+void Start(Music music) {
+    if (!sPlaying) {
+        sPrevious = func_800FA0B4(SEQ_PLAYER_BGM_MAIN);
+    }
+    sPlaying = true;
+
+    // The layer the game fades in when enemies are near
+    StopPlayer(SEQ_PLAYER_BGM_SUB);
+    Audio_QueuePreviewSeqCmd(ChooseTrack(music));
+}
+
+void Stop() {
+    if (!sPlaying) {
+        return;
+    }
+    sPlaying = false;
+
+    if (sPrevious == NA_BGM_DISABLED) {
+        StopPlayer(SEQ_PLAYER_BGM_MAIN);
+    } else {
+        Audio_QueuePreviewSeqCmd(sPrevious);
+    }
+}
+
+void Forget() {
+    sPlaying = false;
+}
+
+} // namespace FearHunger::BattleMusic

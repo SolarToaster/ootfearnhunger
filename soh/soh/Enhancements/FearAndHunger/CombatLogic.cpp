@@ -9,8 +9,8 @@ static const char* sLimbNames[] = { "LEFT ARM", "RIGHT ARM", "LEFT LEG", "RIGHT 
 constexpr int RESULT_FRAMES = 30;
 constexpr int SKILL_IMPACT = 24;
 
-Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll)
-    : mBody(body), mRoll(std::move(roll)) {
+Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll, bool ambush)
+    : mBody(body), mRoll(std::move(roll)), mAmbush(ambush) {
     for (const EnemyStats& stats : enemies) {
         int sameKind = 0;
         int before = 0;
@@ -31,6 +31,11 @@ Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function
         mFoes.push_back(foe);
     }
     StartTurn();
+    if (mAmbush) {
+        StepResult ignored;
+        mActionDone = true;
+        StartDefend(ignored);
+    }
 }
 
 void Battle::StartTurn() {
@@ -99,6 +104,16 @@ std::string Battle::BasicAttackName() const {
         return "Shield Strike";
     }
     return mBody.LegCount() == 2 ? "Kick" : "Headbutt";
+}
+
+Event Battle::BasicAttackEvent() const {
+    if (mBody.Has(ARM_LEFT)) {
+        return Event::SWORD;
+    }
+    if (mBody.Has(ARM_RIGHT)) {
+        return Event::SHIELD_STRIKE;
+    }
+    return mBody.LegCount() == 2 ? Event::KICK : Event::HEADBUTT;
 }
 
 int Battle::BasicAttackDamage() const {
@@ -231,6 +246,8 @@ void Battle::ResolveAction(StepResult& result) {
     switch (mAction) {
         case Action::ATTACK:
             result.sound = Sound::SWING;
+            result.event = BasicAttackEvent();
+            result.foe = mFoe;
             if (mRoll(100) < HitChance(mTarget)) {
                 std::string note = DamageFoe(mFoes[mFoe], mTarget, BasicAttackDamage());
                 mMessage = "Your " + BasicAttackName() + " hits." + note;
@@ -242,10 +259,13 @@ void Battle::ResolveAction(StepResult& result) {
         case Action::GUARD:
             mMessage = "You raise your shield.";
             result.sound = Sound::CONFIRM;
+            result.event = Event::GUARD;
             break;
         case Action::JUMP_SLASH:
         case Action::SHIELD_BASH:
             mCharges--;
+            result.event = mAction == Action::JUMP_SLASH ? Event::JUMP_SLASH : Event::SHIELD_BASH;
+            result.foe = mFoe;
             mPhase = Phase::SKILL_TIMING;
             mTimer = 0;
             mImpact = SKILL_IMPACT;
@@ -253,6 +273,7 @@ void Battle::ResolveAction(StepResult& result) {
             return;
         case Action::FLEE:
             mFled = mRoll(100) < (mBody.LegCount() == 2 ? 75 : 30);
+            result.event = Event::FLEE;
             mMessage = mFled ? "You get away." : "You fail to get away.";
             result.sound = mFled ? Sound::CONFIRM : Sound::DENIED;
             break;
@@ -300,8 +321,11 @@ void Battle::StartDefend(StepResult& result) {
     mImpact = 24 + mRoll(14);
     mPressFrame = -1;
     mPress = Press::NONE;
-    mMessage.clear();
+    mMessage = mAmbush ? "Ambush!" : "";
+    mAmbush = false;
     result.sound = Sound::TELL;
+    result.event = Event::FOE_ATTACK;
+    result.foe = mAttacker;
 }
 
 void Battle::ResolveDefend(StepResult& result) {
@@ -318,9 +342,11 @@ void Battle::ResolveDefend(StepResult& result) {
         std::string note = DamageFoe(foe, Target::BODY, 15);
         mMessage = "PERFECT PARRY! You counter." + note;
         result.sound = Sound::PARRY;
+        result.event = Event::PARRY;
     } else if (timed) {
         mMessage = "You dodge.";
         result.sound = Sound::SWING;
+        result.event = Event::DODGE;
     } else if (mGuarding && mBody.Has(ARM_RIGHT)) {
         result.damage = damage / 2;
         if (limbHit) {
@@ -329,9 +355,11 @@ void Battle::ResolveDefend(StepResult& result) {
         }
         mMessage = "Your guard holds.";
         result.sound = Sound::PARRY;
+        result.event = Event::BLOCKED;
     } else {
         result.damage = damage;
         result.sound = Sound::HURT;
+        result.event = Event::HURT;
         mMessage = "You are hit.";
         if (limbHit) {
             mBody.hp[foe.intentLimb] = foe.severing ? 0 : std::max(0, mBody.hp[foe.intentLimb] - 40 * wear);
@@ -340,6 +368,7 @@ void Battle::ResolveDefend(StepResult& result) {
             }
         }
     }
+    result.foe = mAttacker;
     ShowResult(Phase::DEFEND_RESULT);
 }
 
