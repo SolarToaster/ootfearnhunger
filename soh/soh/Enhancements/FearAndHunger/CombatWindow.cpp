@@ -55,18 +55,39 @@ static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow
     ImGui::Dummy(size);
 }
 
+static void DrawFoes(const Battle& battle) {
+    const std::vector<Foe>& foes = battle.Foes();
+
+    for (int i = 0; i < (int)foes.size(); i++) {
+        const Foe& foe = foes[i];
+        if (!foe.Alive()) {
+            ImGui::TextColored(sGrey, "%s  dead", foe.name.c_str());
+            continue;
+        }
+        ImGui::Text("%s%s  HP %d%s%s", i == battle.SelectedFoe() ? "> " : "", foe.name.c_str(), foe.hp,
+                    foe.WeaponBroken() ? "  [weapon arm gone]" : "", foe.LegsBroken() ? "  [crippled]" : "");
+    }
+}
+
+static void DrawIntent(const Battle& battle, int foe) {
+    ImGui::TextColored(battle.Foes()[foe].severing ? sRed : sGold, "%s", battle.Intent(foe).c_str());
+}
+
 static void DrawBattle(const Battle& battle, float scale) {
     const Body& body = GetBody();
 
-    ImGui::Text("%s  HP %d%s%s", battle.Enemy().name, battle.EnemyHp() > 0 ? battle.EnemyHp() : 0,
-                battle.WeaponBroken() ? "  [weapon arm gone]" : "", battle.LegsBroken() ? "  [crippled]" : "");
+    DrawFoes(battle);
     DrawLimbs(body);
     ImGui::Separator();
 
     Phase phase = battle.GetPhase();
 
-    if (phase == Phase::MENU || phase == Phase::SKILL_MENU || phase == Phase::TARGET) {
-        ImGui::TextColored(battle.IsSevering() ? sRed : sGold, "%s", battle.Intent().c_str());
+    if (phase == Phase::MENU || phase == Phase::SKILL_MENU || phase == Phase::ENEMY_SELECT || phase == Phase::TARGET) {
+        for (int i = 0; i < (int)battle.Foes().size(); i++) {
+            if (battle.Foes()[i].Alive()) {
+                DrawIntent(battle, i);
+            }
+        }
 
         std::vector<Option> options = battle.Options();
         for (int i = 0; i < (int)options.size(); i++) {
@@ -75,7 +96,7 @@ static void DrawBattle(const Battle& battle, float scale) {
         }
         ImGui::TextColored(sGrey, "Up/Down choose   A confirm   B back");
     } else if (phase == Phase::DEFEND) {
-        ImGui::TextColored(battle.IsSevering() ? sRed : sGold, "%s", battle.Intent().c_str());
+        DrawIntent(battle, battle.Attacker());
         DrawTimingBar(battle, body.LegCount() == 2 ? battle.DodgeWindow() : 0,
                       body.Has(ARM_RIGHT) ? battle.ParryWindow() : 0, scale);
         ImGui::Text("%s%s", body.LegCount() == 2 ? "A dodge (blue)   " : "",

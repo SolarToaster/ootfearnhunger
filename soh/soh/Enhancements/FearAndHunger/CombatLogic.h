@@ -39,7 +39,18 @@ struct Input {
     bool b = false;
 };
 
-enum class Phase { MENU, SKILL_MENU, TARGET, SKILL_TIMING, ACTION_RESULT, DEFEND, DEFEND_RESULT, WON, FLED };
+enum class Phase {
+    MENU,
+    SKILL_MENU,
+    ENEMY_SELECT,
+    TARGET,
+    SKILL_TIMING,
+    ACTION_RESULT,
+    DEFEND,
+    DEFEND_RESULT,
+    WON,
+    FLED
+};
 
 enum class Sound { NONE, CURSOR, CONFIRM, CANCEL, DENIED, SWING, HIT, PARRY, HURT, TELL };
 
@@ -53,9 +64,30 @@ struct Option {
     bool enabled;
 };
 
+struct Foe {
+    EnemyStats stats;
+    std::string name;
+    int hp;
+    int weaponHp = 40;
+    int legsHp = 40;
+    int intentLimb = NO_LIMB;
+    bool severing = false;
+    bool acted = false;
+
+    bool Alive() const {
+        return hp > 0;
+    }
+    bool WeaponBroken() const {
+        return weaponHp <= 0;
+    }
+    bool LegsBroken() const {
+        return legsHp <= 0;
+    }
+};
+
 class Battle {
   public:
-    Battle(Body& body, const EnemyStats& stats, std::function<int(int)> roll);
+    Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll);
 
     StepResult Step(const Input& input);
 
@@ -66,24 +98,18 @@ class Battle {
         return mCursor;
     }
     std::vector<Option> Options() const;
-    std::string Intent() const;
-    bool IsSevering() const {
-        return mSevering;
+    const std::vector<Foe>& Foes() const {
+        return mFoes;
     }
+    // The foe whose attack is being defended against, or -1
+    int Attacker() const {
+        return mAttacker;
+    }
+    // The foe the player is aiming at while choosing, or -1
+    int SelectedFoe() const;
+    std::string Intent(int foe) const;
     const std::string& Message() const {
         return mMessage;
-    }
-    const EnemyStats& Enemy() const {
-        return mStats;
-    }
-    int EnemyHp() const {
-        return mEnemyHp;
-    }
-    bool WeaponBroken() const {
-        return mWeaponHp <= 0;
-    }
-    bool LegsBroken() const {
-        return mLegsHp <= 0;
     }
     int SkillCharges() const {
         return mCharges;
@@ -110,22 +136,18 @@ class Battle {
     enum class Press { NONE, PARRY, DODGE, SKILL };
 
     Body& mBody;
-    EnemyStats mStats;
+    std::vector<Foe> mFoes;
     std::function<int(int)> mRoll;
 
     Phase mPhase = Phase::MENU;
     Action mAction = Action::ATTACK;
     Target mTarget = Target::BODY;
     int mCursor = 0;
-    int mEnemyHp;
-    int mWeaponHp = 40;
-    int mLegsHp = 40;
+    int mFoe = 0;
+    int mAttacker = -1;
+    int mExposed = -1;
     int mCharges = 3;
-    int mIntentLimb = NO_LIMB;
-    bool mSevering = false;
     bool mGuarding = false;
-    bool mExposed = false;
-    bool mEnemyDone = false;
     bool mActionDone = false;
     bool mFled = false;
     int mTimer = 0;
@@ -141,7 +163,10 @@ class Battle {
     void StartDefend(StepResult& result);
     void ResolveDefend(StepResult& result);
     void ShowResult(Phase phase);
-    std::string DamageEnemy(int amount);
+    std::string DamageFoe(Foe& foe, Target target, int amount);
+    std::vector<int> LivingFoes() const;
+    int NextAttacker() const;
+    void ChooseFoe(StepResult& result, int foe);
     std::string BasicAttackName() const;
     int BasicAttackDamage() const;
     int HitChance(Target target) const;
