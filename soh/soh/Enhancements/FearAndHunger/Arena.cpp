@@ -7,6 +7,7 @@
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/ShipInit.hpp"
+#include "soh/frame_interpolation.h"
 
 extern "C" {
 #include "z64.h"
@@ -571,6 +572,11 @@ static void FreezeActors(void* actorRef, bool* result) {
     }
 }
 
+} // namespace FearHunger::Arena
+
+// OPEN_DISPS only links correctly outside a namespace
+using namespace FearHunger::Arena;
+
 static Vtx MakeVertex(float x, float z, u8 red, u8 green, u8 blue) {
     Vtx vertex = {};
     vertex.v.ob[0] = static_cast<short>(x);
@@ -685,5 +691,3 @@ static void RegisterArena() {
 }
 
 static RegisterShipInitFunc initFunc(RegisterArena);
-
-} // namespace FearHunger::Arena
