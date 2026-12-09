@@ -49,7 +49,7 @@ static void HideLeftArm(va_list originalArgs) {
         return;
     }
 
-    if (limbIndex == PLAYER_LIMB_L_SHOULDER || limbIndex == PLAYER_LIMB_L_FOREARM || limbIndex == PLAYER_LIMB_L_HAND) {
+    if (limbIndex == PLAYER_LIMB_L_FOREARM || limbIndex == PLAYER_LIMB_L_HAND) {
         *dList = nullptr;
     }
 }
@@ -64,7 +64,9 @@ static void RegisterLeftArmTest() {
     COND_VB_SHOULD(VB_CHANGE_HELD_ITEM_AND_USE_ITEM, true, {
         int32_t item = va_arg(args, int32_t);
 
-        if (IsLeftArmLost() && Player_ActionToMeleeWeapon(Player_ItemToItemAction(item)) != 0) {
+        bool isOcarina = item == ITEM_OCARINA_FAIRY || item == ITEM_OCARINA_TIME;
+
+        if (IsLeftArmLost() && (isOcarina || Player_ActionToMeleeWeapon(Player_ItemToItemAction(item)) != 0)) {
             *should = false;
             Sfx_PlaySfxCentered(NA_SE_SY_ERROR);
         }
