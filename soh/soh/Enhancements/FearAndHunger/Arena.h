@@ -25,9 +25,12 @@ void Reset(bool restore);
 
 // speed plays Link's move faster, for the quickening swings of a Flurry
 void OnEvent(Event event, int foe, float speed = 1.0f);
-// Each frame; attacker is -1 when nobody is attacking. The swing holds still and flashes from freezeStart
-// to freezeEnd, in the colour of what can stop it
-void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int impact, Counter counter);
+// Each frame; attacker is -1 when nobody is attacking. While an enemy attacks, Link moves in real time,
+// locked on to it: A with a direction dodges, R shields. Its weapon glints at the glint frame in the colour
+// of what stops it, and its real swing has to touch Link to land
+void UpdateDefend(int attacker, int timer, int glint, int impact, Counter counter);
+// How the swing ended, once; NONE until it touches Link's shield or body
+Defense TakeDefense();
 void SetGuarding(bool guarding);
 // Lights up one part of a foe (a Part), or the whole foe with -1; foe -1 for none
 void SetGlow(int foe, int part);

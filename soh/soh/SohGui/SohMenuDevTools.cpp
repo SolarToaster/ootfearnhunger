@@ -196,6 +196,15 @@ void SohMenu::AddMenuDevTools() {
         .HideInSearch(true)
         .Options(WindowButtonOptions().Tooltip("Enables the separate Actor Viewer Window."));
 
+    // Link's animations
+    path.sidebarName = "Link Animations";
+    AddSidebarEntry("Dev Tools", path.sidebarName, 2);
+    AddWidget(path, "Popout Link Animations", WIDGET_WINDOW_BUTTON)
+        .CVar(CVAR_WINDOW("LinkAnimations"))
+        .WindowName("Link Animations")
+        .HideInSearch(true)
+        .Options(WindowButtonOptions().Tooltip("Lists all of Link's animations and plays the chosen one on him."));
+
     // Display List Viewer
     path.sidebarName = "DList Viewer";
     AddSidebarEntry("Dev Tools", path.sidebarName, 2);

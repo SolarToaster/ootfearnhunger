@@ -21,6 +21,7 @@
 #include "soh/Notification/Notification.h"
 #include "soh/Enhancements/TimeDisplay/TimeDisplay.h"
 #include "soh/Enhancements/FearAndHunger/Combat.h"
+#include "soh/Enhancements/FearAndHunger/AnimationBrowser.h"
 #include "soh/Enhancements/mod_menu.h"
 #include "soh/Network/Anchor/Anchor.h"
 #include "soh/Enhancements/audio/AudioEditor.h"
@@ -112,6 +113,7 @@ std::shared_ptr<SohModalWindow> mModalWindow;
 std::shared_ptr<Notification::Window> mNotificationWindow;
 std::shared_ptr<TimeDisplayWindow> mTimeDisplayWindow;
 std::shared_ptr<FearHunger::CombatWindow> mCombatWindow;
+std::shared_ptr<FearHunger::AnimationBrowserWindow> mAnimationBrowserWindow;
 std::shared_ptr<AnchorRoomWindow> mAnchorRoomWindow;
 
 UIWidgets::Colors GetMenuThemeColor() {
@@ -272,6 +274,9 @@ void SetupGuiElements() {
     gui->AddGuiWindow(mTimeDisplayWindow);
     mCombatWindow = std::make_shared<FearHunger::CombatWindow>(CVAR_WINDOW("FearHungerCombat"), "Fear Hunger Combat");
     gui->AddGuiWindow(mCombatWindow);
+    mAnimationBrowserWindow = std::make_shared<FearHunger::AnimationBrowserWindow>(CVAR_WINDOW("LinkAnimations"),
+                                                                                   "Link Animations", ImVec2(480, 620));
+    gui->AddGuiWindow(mAnimationBrowserWindow);
     mAnchorRoomWindow = std::make_shared<AnchorRoomWindow>(CVAR_WINDOW("AnchorRoom"), "Anchor Room");
     gui->AddGuiWindow(mAnchorRoomWindow);
 }
@@ -311,6 +316,7 @@ void Destroy() {
     mPlandomizerWindow = nullptr;
     mTimeDisplayWindow = nullptr;
     mCombatWindow = nullptr;
+    mAnimationBrowserWindow = nullptr;
     mAnchorRoomWindow = nullptr;
 }
 

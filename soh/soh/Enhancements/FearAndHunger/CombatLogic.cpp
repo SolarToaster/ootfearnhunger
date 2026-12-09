@@ -8,8 +8,6 @@ static const char* sLimbNames[] = { "LEFT ARM", "RIGHT ARM", "LEFT LEG", "RIGHT 
 
 constexpr int RESULT_FRAMES = 30;
 constexpr int SKILL_IMPACT = 24;
-// The attack holds still this long before the blow; about a third of a second
-constexpr int FREEZE_FRAMES = 6;
 constexpr int FLURRY_START_FRAMES = 24;
 constexpr int FLURRY_MIN_FRAMES = 7;
 
@@ -840,7 +838,6 @@ void Battle::StartDefend(StepResult& result) {
     Foe& foe = mFoes[mAttacker];
     mTimer = 0;
     mPressFrame = -1;
-    mPress = Press::NONE;
     mMessage = mAmbush ? "Ambush!" : "";
     mAmbush = false;
     result.foe = mAttacker;
@@ -859,10 +856,8 @@ void Battle::StartDefend(StepResult& result) {
     }
 
     mPhase = Phase::DEFEND;
-    // No telling exactly when it will strike
-    mFreezeStart = 14 + mRoll(12);
-    mFreezeLength = (foe.severing ? FREEZE_FRAMES - 1 : FREEZE_FRAMES) + (foe.LegsBroken() ? 2 : 0);
-    mImpact = FreezeEnd() + 3;
+    // No telling exactly when it will strike; broken legs make it slower
+    mImpact = 22 + mRoll(12) + (foe.LegsBroken() ? 6 : 0);
     switch (foe.stats.counter) {
         case Counter::EITHER: {
             int roll = mRoll(4);
@@ -877,15 +872,21 @@ void Battle::StartDefend(StepResult& result) {
     result.event = Event::FOE_ATTACK;
 }
 
-void Battle::ResolveDefend(StepResult& result) {
+// A counter strikes back as hard as a plain attack with the first weapon to hand
+int Battle::CounterDamage() const {
+    return FlurryHitDamage() * 3;
+}
+
+void Battle::ResolveDefend(StepResult& result, Defense defense) {
     Foe& foe = mFoes[mAttacker];
     foe.acted = true;
 
-    // Hurt legs leave less time to get out of the way
-    int window = mPress == Press::PARRY ? mFreezeLength
-                                        : std::max(2, mFreezeLength - mBody.InjuredLegs() - mBody.CrippledLegs());
-    bool allowed = mPress == Press::PARRY ? mCounter != Counter::DODGE_ONLY : mCounter != Counter::PARRY_ONLY;
-    bool timed = mPress != Press::NONE && allowed && mPressFrame >= mFreezeStart && mPressFrame < mFreezeStart + window;
+    bool shieldBroken = false;
+    if ((defense == Defense::BLOCKED || defense == Defense::COUNTERED) &&
+        (mCounter == Counter::DODGE_ONLY || !mBody.Has(ARM_RIGHT))) {
+        defense = Defense::HIT;
+        shieldBroken = true;
+    }
     int damage = foe.WeaponBroken() ? foe.stats.damage / 2 : foe.stats.damage;
     int wear = mExposed == mAttacker ? 2 : 1;
     bool limbHit = foe.intentLimb != NO_LIMB && mBody.Has(foe.intentLimb);
@@ -894,35 +895,30 @@ void Battle::ResolveDefend(StepResult& result) {
         mMessage = "Nayru's Love turns the blow aside.";
         result.sound = Sound::PARRY;
         result.event = Event::BLOCKED;
-    } else if (timed && mPress == Press::PARRY) {
-        std::string note = DamageFoe(foe, Target::BODY, 15);
-        mMessage = "PERFECT PARRY! You counter." + note;
+    } else if (defense == Defense::COUNTERED) {
+        std::string note = DamageFoe(foe, Target::BODY, CounterDamage());
+        mMessage = "COUNTER! You deflect the blow and strike back." + note;
         result.sound = Sound::PARRY;
         result.event = Event::PARRY;
-    } else if (timed) {
+    } else if (defense == Defense::DODGED) {
         mMessage = "You dodge.";
         result.sound = Sound::SWING;
         result.event = Event::DODGE;
-    } else if (mGuarding && mBody.Has(ARM_RIGHT)) {
-        result.damage = damage / 2;
-        if (limbHit) {
+    } else if (defense == Defense::BLOCKED) {
+        // Choosing to guard this turn takes the whole blow on the shield
+        result.damage = mGuarding ? 0 : damage / 2;
+        if (limbHit && !mGuarding) {
             int loss = (foe.severing ? 60 : 25) * wear;
             mBody.hp[foe.intentLimb] = std::max(1, mBody.hp[foe.intentLimb] - loss);
         }
-        mMessage = "Your guard holds.";
+        mMessage = mGuarding ? "Your guard holds firm." : "You block, but the blow still hurts.";
         result.sound = Sound::PARRY;
         result.event = Event::BLOCKED;
     } else {
         result.damage = damage;
         result.sound = Sound::HURT;
         result.event = Event::HURT;
-        if (mPress == Press::NONE) {
-            mMessage = "You are hit.";
-        } else if (!allowed) {
-            mMessage = mPress == Press::PARRY ? "That blow can't be parried!" : "That blow can't be dodged!";
-        } else {
-            mMessage = mPressFrame < mFreezeStart ? "Too soon! You are hit." : "Too late! You are hit.";
-        }
+        mMessage = shieldBroken ? "It smashes through your guard!" : "You are hit.";
         if (limbHit && (foe.intentLimb == LEG_LEFT || foe.intentLimb == LEG_RIGHT)) {
             int& hp = mBody.hp[foe.intentLimb];
             hp = std::max(1, hp - (foe.severing ? 70 : 35) * wear);
@@ -1188,17 +1184,10 @@ StepResult Battle::Step(const Input& input) {
             break;
         case Phase::DEFEND:
             mTimer++;
-            // One try: pressing before the freeze, or the wrong one, loses it
-            if (mPress == Press::NONE && (input.a || input.b)) {
-                if (input.b && !mBody.Has(ARM_RIGHT)) {
-                    result.sound = Sound::DENIED;
-                } else {
-                    mPress = input.b ? Press::PARRY : Press::DODGE;
-                    mPressFrame = mTimer;
-                }
-            }
-            if (mTimer >= mImpact) {
-                ResolveDefend(result);
+            if (input.defense != Defense::NONE) {
+                ResolveDefend(result, input.defense);
+            } else if (mTimer >= MissFrame()) {
+                ResolveDefend(result, Defense::DODGED);
             }
             break;
         case Phase::FLURRY:

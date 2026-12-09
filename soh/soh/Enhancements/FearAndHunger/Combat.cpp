@@ -420,7 +420,13 @@ static void RunBattle(Player* player) {
     }
 
     Loadout ammoBefore = sLoadout;
-    StepResult result = sBattle->Step(ReadInput(&gPlayState->state.input[0]));
+    FearHunger::Input input = ReadInput(&gPlayState->state.input[0]);
+    // How the enemy's real swing met Link in the arena
+    Defense defense = Arena::TakeDefense();
+    if (sBattle->GetPhase() == Phase::DEFEND) {
+        input.defense = defense;
+    }
+    StepResult result = sBattle->Step(input);
     // The arena plays swings and hits as they happen on screen
     bool animated =
         HitDelay(result.event) > 0 || result.event == Event::JUMP_SLASH || result.event == Event::SHIELD_BASH;
@@ -449,10 +455,10 @@ static void RunBattle(Player* player) {
 
     Phase phase = sBattle->GetPhase();
     if (phase == Phase::DEFEND) {
-        Arena::UpdateDefend(sBattle->Attacker(), sBattle->Timer(), sBattle->FreezeStart(), sBattle->FreezeEnd(),
-                            sBattle->Impact(), sBattle->AttackCounter());
+        Arena::UpdateDefend(sBattle->Attacker(), sBattle->Timer(), sBattle->Glint(), sBattle->Impact(),
+                            sBattle->AttackCounter());
     } else {
-        Arena::UpdateDefend(-1, 0, 0, 0, 0, Counter::EITHER);
+        Arena::UpdateDefend(-1, 0, 0, 0, Counter::EITHER);
     }
     Arena::SetGuarding(sBattle->IsGuarding());
     if (phase == Phase::MENU) {

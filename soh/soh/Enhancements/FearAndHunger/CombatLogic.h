@@ -44,8 +44,12 @@ struct Body {
     }
 };
 
-// What stops an enemy's attack, shown by the colour it flashes as it freezes before the blow
+// What an enemy's attack allows, shown by the colour its weapon glints as it commits to the swing:
+// PARRY_ONLY keeps tracking Link so it can't be dodged, DODGE_ONLY breaks through a shield
 enum class Counter { EITHER, PARRY_ONLY, DODGE_ONLY };
+
+// How an enemy's attack ended, as seen in the arena where Link dodges and shields in real time
+enum class Defense { NONE, HIT, BLOCKED, COUNTERED, DODGED };
 
 struct EnemyStats {
     const char* name;
@@ -112,6 +116,8 @@ struct Input {
     bool holdUp = false;
     bool holdLeft = false;
     bool holdRight = false;
+    // Reported by the arena while defending
+    Defense defense = Defense::NONE;
 };
 
 // The side whose hit started the fight moves first; otherwise speed decides
@@ -290,12 +296,13 @@ class Battle {
     int Impact() const {
         return mImpact;
     }
-    // While defending, the attack freezes and flashes for this stretch; a press inside it counts
-    int FreezeStart() const {
-        return mFreezeStart;
+    // While defending: the weapon glints when the swing commits, and the blow lands on Impact()
+    int Glint() const {
+        return mImpact - 8;
     }
-    int FreezeEnd() const {
-        return mFreezeStart + mFreezeLength;
+    // A swing that has touched nothing by now missed
+    int MissFrame() const {
+        return mImpact + 14;
     }
     Counter AttackCounter() const {
         return mCounter;
@@ -349,7 +356,6 @@ class Battle {
         int weapon = 0;
     };
     enum class Target { BODY, HEAD, WEAPON, LEGS };
-    enum class Press { NONE, PARRY, DODGE, SKILL };
 
     Body& mBody;
     Loadout mDefaultLoadout;
@@ -379,8 +385,6 @@ class Battle {
     bool mLinkFirst = false;
     int mTimer = 0;
     int mImpact = 0;
-    int mFreezeStart = 0;
-    int mFreezeLength = 0;
     Counter mCounter = Counter::EITHER;
     bool mFlurryUsed = false;
     Swing mSwing = Swing::OVERHEAD;
@@ -392,7 +396,6 @@ class Battle {
     int mRallyReturns = 0;
     int mRallyNeeded = 0;
     int mPressFrame = -1;
-    Press mPress = Press::NONE;
     std::string mMessage;
 
     void StartTurn();
@@ -400,7 +403,8 @@ class Battle {
     void ResolveAction(StepResult& result);
     void ResolveSkill(StepResult& result);
     void StartDefend(StepResult& result);
-    void ResolveDefend(StepResult& result);
+    void ResolveDefend(StepResult& result, Defense defense);
+    int CounterDamage() const;
     void StartFlurry(StepResult& result);
     void StepFlurry(const Input& input, StepResult& result);
     void EndFlurry(const std::string& why);

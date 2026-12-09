@@ -1,5 +1,6 @@
 // The fight takes place on the ground where Link stood, closed in by darkness, with everything else frozen
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -29,6 +30,8 @@ extern PlayState* gPlayState;
 int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
 void EnDekubaba_DecideLunge(EnDekubaba* baba, PlayState* play);
+void func_80838940(Player* player, LinkAnimationHeader* anim, f32 yVelocity, PlayState* play, u16 sfxId);
+void func_80839F90(Player* player, PlayState* play);
 void func_8008A994(InterfaceContext* interfaceCtx);
 }
 
@@ -42,6 +45,12 @@ constexpr int FADE_FRAMES = 6;
 constexpr float FOE_DISTANCE = 140.0f;
 constexpr float MELEE_DISTANCE = 60.0f;
 constexpr int LUNGE_FRAMES = 22;
+// How far Link can wander from his spot while defending
+constexpr float LIVE_RADIUS = 160.0f;
+// An R press this close before the shield is struck deflects and counters
+constexpr int COUNTER_FRAMES = 6;
+constexpr int GLINT_FRAMES = 4;
+constexpr int STRIKE_SPHERES = 4;
 // 0 to 1000; lower brings the darkness closer
 constexpr s16 FOG_NEAR = 975;
 
@@ -59,8 +68,8 @@ struct Fighter {
     bool dying = false;
     int dyingTimer = 0;
     bool reacting = false;
-    // Held mid-swing before the blow, flashing
-    bool frozen = false;
+    // The weapon catching the light as the swing commits
+    bool glinting = false;
     Color_RGB8 flash = {};
 
     // Put back if the actor survives
@@ -104,6 +113,70 @@ static float sLungeStep = 0.0f;
 static int sGlowFoe = -1;
 static int sPulledTo = -1;
 static s32 sActingModelGroup = -1;
+
+// Real-time defence
+static bool sLive = false;
+static bool sWentLive = false;
+static bool sLiveEnding = false;
+static int sLiveAttacker = -1;
+static int sLiveFrame = 0;
+static int sLiveEndTimer = 0;
+static int sRPressFrame = -100;
+static int sDefendTimer = 0;
+static int sGlint = 0;
+static int sImpact = 0;
+static bool sStrikeArmed = false;
+static bool sStrikeLanded = false;
+static Vec3f sStrikePoint = {};
+static Defense sDefense = Defense::NONE;
+static std::vector<Vec3f> sStrikePoints;
+// Where Link stands from his spot, easing back after a defence
+static Vec3f sLinkOffset = {};
+static s16 sLinkYaw = 0;
+static Vec3f sCamEye = {};
+static Vec3f sCamAt = {};
+static bool sCamPlaced = false;
+
+static ColliderJntSph sStrike;
+static ColliderJntSphElement sStrikeElements[STRIKE_SPHERES];
+static ColliderJntSphElementInit sStrikeElementInit[STRIKE_SPHERES] = {
+    { { ELEMTYPE_UNK0,
+        { 0xFFCFFFFF, 0x00, 0x10 },
+        { 0x00000000, 0x00, 0x00 },
+        TOUCH_ON | TOUCH_SFX_NORMAL,
+        BUMP_NONE,
+        OCELEM_NONE },
+      { 0, { { 0, 0, 0 }, 15 }, 100 } },
+    { { ELEMTYPE_UNK0,
+        { 0xFFCFFFFF, 0x00, 0x10 },
+        { 0x00000000, 0x00, 0x00 },
+        TOUCH_ON | TOUCH_SFX_NORMAL,
+        BUMP_NONE,
+        OCELEM_NONE },
+      { 0, { { 0, 0, 0 }, 15 }, 100 } },
+    { { ELEMTYPE_UNK0,
+        { 0xFFCFFFFF, 0x00, 0x10 },
+        { 0x00000000, 0x00, 0x00 },
+        TOUCH_ON | TOUCH_SFX_NORMAL,
+        BUMP_NONE,
+        OCELEM_NONE },
+      { 0, { { 0, 0, 0 }, 15 }, 100 } },
+    { { ELEMTYPE_UNK0,
+        { 0xFFCFFFFF, 0x00, 0x10 },
+        { 0x00000000, 0x00, 0x00 },
+        TOUCH_ON | TOUCH_SFX_NORMAL,
+        BUMP_NONE,
+        OCELEM_NONE },
+      { 0, { { 0, 0, 0 }, 15 }, 100 } },
+};
+static ColliderJntSphInit sStrikeInit = {
+    { COLTYPE_NONE, AT_ON | AT_TYPE_ENEMY, AC_NONE, OC1_NONE, OC2_NONE, COLSHAPE_JNTSPH },
+    STRIKE_SPHERES,
+    sStrikeElementInit,
+};
+static bool sStrikeReady = false;
+
+static bool InPart(const PartLimbs& part, int limb, Gfx* dList);
 static int sFlashTimer = 0;
 static Color_RGB8 sFlashColor = { 255, 255, 255 };
 static int sGlowPart = -1;
@@ -192,20 +265,44 @@ static void PoseFoe(Fighter& fighter) {
     PlayIdle(fighter, 0.0f);
 }
 
+// Where Link is: wherever he has moved to while defending, otherwise his spot
+static Vec3f LinkTarget() {
+    if (sLive) {
+        return GET_PLAYER(gPlayState)->actor.world.pos;
+    }
+    Vec3f pos = sLinkPos;
+    pos.x += sLinkOffset.x;
+    pos.z += sLinkOffset.z;
+    return pos;
+}
+
+static bool IsLiveAttacker(const Fighter& fighter) {
+    return sLive && sLiveAttacker >= 0 && sLiveAttacker < (int)sFighters.size() &&
+           &sFighters[sLiveAttacker] == &fighter;
+}
+
+// Biters and divers come right up to Link; weapons strike from further out
+static float StrikeDistance(const Fighter& fighter) {
+    return fighter.def->weapon.Empty() ? 25.0f : MELEE_DISTANCE;
+}
+
 static Vec3f FoePosition(const Fighter& fighter) {
     Vec3f pos = fighter.slot;
-    float distance = Math_Vec3f_DistXZ(&pos, &sLinkPos);
-    float closeIn = distance > MELEE_DISTANCE ? fighter.step * (distance - MELEE_DISTANCE) / distance : 0.0f;
+    Vec3f target = IsLiveAttacker(fighter) ? sStrikePoint : LinkTarget();
+    float reach = IsLiveAttacker(fighter) ? StrikeDistance(fighter) : MELEE_DISTANCE;
+    float distance = Math_Vec3f_DistXZ(&pos, &target);
+    float closeIn = distance > reach ? fighter.step * (distance - reach) / distance : 0.0f;
 
-    pos.x += (sLinkPos.x - pos.x) * closeIn;
-    pos.z += (sLinkPos.z - pos.z) * closeIn;
+    pos.x += (target.x - pos.x) * closeIn;
+    pos.z += (target.z - pos.z) * closeIn;
     return pos;
 }
 
 static void PlaceFoe(Fighter& fighter) {
     Actor* actor = fighter.actor;
-    s16 yaw = Math_Vec3f_Yaw(&fighter.slot, &sLinkPos);
     Vec3f pos = FoePosition(fighter);
+    Vec3f link = IsLiveAttacker(fighter) ? sStrikePoint : LinkTarget();
+    s16 yaw = Math_Vec3f_DistXZ(&pos, &link) > 1.0f ? Math_Vec3f_Yaw(&pos, &link) : actor->shape.rot.y;
 
     actor->shape.rot.x = actor->shape.rot.z = 0;
     actor->shape.rot.y = actor->world.rot.y = yaw;
@@ -293,8 +390,15 @@ static void PoseLink() {
 
 static void PlaceLink() {
     Player* player = GET_PLAYER(gPlayState);
-    Vec3f pos = sLinkPos;
+    Vec3f pos = LinkTarget();
     s16 yaw = sYaw;
+
+    Math_SmoothStepToF(&sLinkOffset.x, 0.0f, 0.3f, 20.0f, 0.5f);
+    Math_SmoothStepToF(&sLinkOffset.z, 0.0f, 0.3f, 20.0f, 0.5f);
+    if (sFoeReticle.target >= 0 && sFoeReticle.target < (int)sFighters.size() && sFighters[sFoeReticle.target].alive) {
+        Vec3f foe = FoePosition(sFighters[sFoeReticle.target]);
+        yaw = Math_Vec3f_Yaw(&pos, &foe);
+    }
 
     if (sPulledTo >= 0 && sPulledTo < (int)sFighters.size()) {
         sLungeFoe = sPulledTo;
@@ -308,10 +412,13 @@ static void PlaceLink() {
         pos.x += (foe.x - pos.x) * reach;
         pos.z += (foe.z - pos.z) * reach;
         yaw = Math_Vec3f_Yaw(&sLinkPos, &foe);
+        sLinkYaw = yaw;
+    } else {
+        Math_SmoothStepToS(&sLinkYaw, yaw, 3, 0x1000, 0x80);
     }
 
     player->actor.world.pos = player->actor.prevPos = pos;
-    player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = yaw;
+    player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = sLinkYaw;
 }
 
 static bool IsFighter(Actor* actor) {
@@ -335,7 +442,10 @@ static void EnterArena() {
     if (player->actor.floorHeight > BGCHECK_Y_MIN && sLinkPos.y - player->actor.floorHeight < 300.0f) {
         sLinkPos.y = player->actor.floorHeight;
     }
-    sYaw = Math_Vec3f_Yaw(&sLinkPos, &sFighters[0].actor->world.pos);
+    sYaw = sLinkYaw = Math_Vec3f_Yaw(&sLinkPos, &sFighters[0].actor->world.pos);
+    sLinkOffset = {};
+    sCamPlaced = false;
+    sWentLive = false;
     sInArena = true;
     sLungeFoe = -1;
     sLungeStep = 0.0f;
@@ -430,6 +540,11 @@ static void LeaveArena() {
     player->modelAnimType = sLinkModelAnimType;
     player->actor.world.pos = player->actor.prevPos = sLinkPos;
     player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = sYaw;
+    // Defending ran his own actions; start him standing again
+    if (sWentLive) {
+        player->stateFlags1 &= ~PLAYER_STATE1_HOSTILE_LOCK_ON;
+        func_80839F90(player, gPlayState);
+    }
 
     gPlayState->envCtx.sunMoonDisabled = sPrevSunMoonDisabled;
     Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_ALL);
@@ -458,8 +573,189 @@ static void UpdateCamera() {
 
     Vec3f at = ArenaPoint(75.0f, -5.0f, 20.0f);
     Vec3f eye = ArenaPoint(75.0f - 215.0f * away, -5.0f + 95.0f * away, 20.0f + 80.0f * away);
-    Play_CameraSetAtEye(gPlayState, sCamId, &at, &eye);
+
+    if (sLive) {
+        // Over Link's shoulder, looking at the attacker
+        Vec3f link = GET_PLAYER(gPlayState)->actor.world.pos;
+        Vec3f foe = sFighters[sLiveAttacker].actor->world.pos;
+        s16 yaw = Math_Vec3f_Yaw(&link, &foe);
+        float forwardX = Math_SinS(yaw);
+        float forwardZ = Math_CosS(yaw);
+        eye = { link.x - forwardX * 120.0f + forwardZ * 45.0f, link.y + 75.0f,
+                link.z - forwardZ * 120.0f - forwardX * 45.0f };
+        at = { link.x + (foe.x - link.x) * 0.7f, link.y + 40.0f, link.z + (foe.z - link.z) * 0.7f };
+    }
+
+    if (!sCamPlaced || sStage == Stage::ARRIVE) {
+        sCamEye = eye;
+        sCamAt = at;
+        sCamPlaced = true;
+    } else {
+        for (auto [now, goal] : { std::pair{ &sCamEye, &eye }, std::pair{ &sCamAt, &at } }) {
+            now->x += (goal->x - now->x) * 0.2f;
+            now->y += (goal->y - now->y) * 0.2f;
+            now->z += (goal->z - now->z) * 0.2f;
+        }
+    }
+    Play_CameraSetAtEye(gPlayState, sCamId, &sCamAt, &sCamEye);
     Play_CameraSetFov(gPlayState, sCamId, 60.0f);
+}
+
+static void StartLive(int attacker) {
+    Player* player = GET_PLAYER(gPlayState);
+    Actor* actor = sFighters[attacker].actor;
+
+    sLive = sWentLive = true;
+    sLiveEnding = false;
+    sLiveAttacker = attacker;
+    sLiveEndTimer = 0;
+    sStrikeLanded = false;
+    sDefense = Defense::NONE;
+    sRPressFrame = -100;
+    sStrikePoint = player->actor.world.pos;
+    sActingModelGroup = -1;
+    sLinkActing = false;
+
+    player->focusActor = player->autoLockOnActor = actor;
+    player->stateFlags1 |= PLAYER_STATE1_HOSTILE_LOCK_ON;
+    player->invincibilityTimer = 0;
+    player->linearVelocity = player->actor.speedXZ = 0.0f;
+    // Into his fighting stance, locked on
+    func_80839F90(player, gPlayState);
+
+    if (!sStrikeReady) {
+        Collider_InitJntSph(gPlayState, &sStrike);
+        Collider_SetJntSph(gPlayState, &sStrike, actor, &sStrikeInit, sStrikeElements);
+        sStrikeReady = true;
+    }
+    sStrike.base.actor = actor;
+}
+
+static void StopLive() {
+    if (!sLive) {
+        return;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+    sLive = false;
+    sStrikeArmed = false;
+
+    Player_ReleaseLockOn(player);
+    player->autoLockOnActor = nullptr;
+    player->stateFlags1 &= ~PLAYER_STATE1_HOSTILE_LOCK_ON;
+    player->stateFlags1 &= ~PLAYER_STATE1_SHIELDING;
+    player->linearVelocity = player->actor.speedXZ = 0.0f;
+    player->actor.velocity = {};
+    sLinkOffset = { player->actor.world.pos.x - sLinkPos.x, 0.0f, player->actor.world.pos.z - sLinkPos.z };
+    sLinkYaw = player->actor.shape.rot.y;
+    PlayStance(-6.0f);
+}
+
+static void ForwardJump(Player* player) {
+    func_80838940(player, LinkAnim(gPlayerAnim_link_fighter_front_jump), 6.0f, gPlayState, NA_SE_VO_LI_AUTO_JUMP);
+    player->yaw = player->actor.shape.rot.y;
+    player->linearVelocity = 7.0f;
+}
+
+// Runs before Link's own update while defending: reads how the last swing met him, then takes his inputs
+static void BeforeLiveLink(Player* player) {
+    sLiveFrame++;
+    Actor* attacker = sFighters[sLiveAttacker].actor;
+
+    if (!sStrikeLanded) {
+        if ((player->shieldQuad.base.acFlags & AC_BOUNCED) && player->shieldQuad.base.ac == attacker) {
+            sDefense = sLiveFrame - sRPressFrame <= COUNTER_FRAMES ? Defense::COUNTERED : Defense::BLOCKED;
+            sStrikeLanded = true;
+        } else if ((player->cylinder.base.acFlags & AC_HIT) && player->cylinder.base.ac == attacker) {
+            // He still flinches; the battle takes the damage
+            player->actor.colChkInfo.damage = 0;
+            sDefense = Defense::HIT;
+            sStrikeLanded = true;
+        }
+    }
+
+    ::Input* input = &gPlayState->state.input[0];
+    u16 blocked = BTN_B | BTN_Z | BTN_CUP | BTN_CDOWN | BTN_CLEFT | BTN_CRIGHT;
+    if (!GetBody().Has(ARM_RIGHT)) {
+        blocked |= BTN_R;
+    }
+    if (CHECK_BTN_ALL(input->press.button, BTN_R)) {
+        sRPressFrame = sLiveFrame;
+    }
+    // A forward or on its own jumps forward instead of rolling or jump-attacking
+    if (CHECK_BTN_ALL(input->press.button, BTN_A)) {
+        s8 x = input->rel.stick_x;
+        s8 y = input->rel.stick_y;
+        bool forward = (std::abs(x) < 30 && y > -30) || y > std::abs(x);
+        if (forward) {
+            blocked |= BTN_A;
+            if ((player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) &&
+                !(player->stateFlags1 & (PLAYER_STATE1_JUMPING | PLAYER_STATE1_FREEFALL))) {
+                ForwardJump(player);
+            }
+        }
+    }
+    input->cur.button &= ~blocked;
+    input->press.button &= ~blocked;
+
+    player->focusActor = player->autoLockOnActor = attacker;
+
+    // Kept near his spot in the arena
+    Vec3f& pos = player->actor.world.pos;
+    float distance = Math_Vec3f_DistXZ(&pos, &sLinkPos);
+    if (distance > LIVE_RADIUS) {
+        pos.x = sLinkPos.x + (pos.x - sLinkPos.x) * LIVE_RADIUS / distance;
+        pos.z = sLinkPos.z + (pos.z - sLinkPos.z) * LIVE_RADIUS / distance;
+    }
+}
+
+// The attacker's swing as the game's own collision: spheres along its weapon, or its jaws or body
+static void SubmitStrike(Fighter& fighter) {
+    std::vector<Vec3f> points = sStrikePoints;
+    if (points.empty()) {
+        Vec3f center = fighter.actor->world.pos;
+        center.y += fighter.def->aimHeight;
+        points.push_back(center);
+    }
+    // Past the last joint of a weapon is its tip
+    if (points.size() >= 2 && !fighter.def->weapon.Empty()) {
+        Vec3f last = points.back();
+        Vec3f before = points[points.size() - 2];
+        points.push_back({ last.x * 2.0f - before.x, last.y * 2.0f - before.y, last.z * 2.0f - before.z });
+    }
+    float radius = fighter.def->weapon.Empty() ? 28.0f : 16.0f;
+
+    for (int i = 0; i < STRIKE_SPHERES; i++) {
+        const Vec3f& point = points[std::max(0, static_cast<int>(points.size()) - STRIKE_SPHERES + i)];
+        Sphere16& sphere = sStrikeElements[i].dim.worldSphere;
+        sphere.center = { static_cast<s16>(point.x), static_cast<s16>(point.y), static_cast<s16>(point.z) };
+        sphere.radius = static_cast<s16>(radius);
+    }
+    sStrike.base.actor = fighter.actor;
+    CollisionCheck_SetAT(gPlayState, &gPlayState->colChkCtx, &sStrike.base);
+}
+
+// The joints of the part the attacker strikes with, as last drawn
+static void CaptureStrikePoint(int limb, Gfx* dList, Vec3s* jointTable) {
+    if (!sLive || sLiveAttacker < 0 || sLiveAttacker >= (int)sFighters.size()) {
+        return;
+    }
+    const Fighter& fighter = sFighters[sLiveAttacker];
+    if (fighter.skelAnime->jointTable != jointTable) {
+        return;
+    }
+    const PartLimbs& part = fighter.def->weapon.Empty() ? fighter.def->head : fighter.def->weapon;
+    if (!part.Empty() && InPart(part, limb, dList)) {
+        Vec3f zero = {};
+        Vec3f point;
+        Matrix_MultVec3f(&zero, &point);
+        sStrikePoints.push_back(point);
+    }
+}
+
+Defense TakeDefense() {
+    Defense defense = sDefense;
+    sDefense = Defense::NONE;
+    return defense;
 }
 
 void Begin(const std::vector<Actor*>& foes, Music music) {
@@ -599,7 +895,19 @@ void Update() {
             PlaceFoe(fighter);
         }
     }
-    PlaceLink();
+    if (sLive && sLiveEnding) {
+        // Lets a dodge or a stagger finish before taking hold of Link again
+        Player* player = GET_PLAYER(gPlayState);
+        bool settled =
+            (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) &&
+            !(player->stateFlags1 & (PLAYER_STATE1_JUMPING | PLAYER_STATE1_FREEFALL | PLAYER_STATE1_DAMAGED));
+        if (settled || ++sLiveEndTimer > 45) {
+            StopLive();
+        }
+    }
+    if (!sLive) {
+        PlaceLink();
+    }
     UpdateCamera();
     UpdateReticle(sFoeReticle);
     UpdateReticle(sPartyReticle);
@@ -618,6 +926,7 @@ void Leave() {
     sGlowFoe = -1;
     sPulledTo = -1;
     sFoeReticle = sPartyReticle = Reticle();
+    StopLive();
     sStage = Stage::FADE_OUT;
     sTimer = 0;
     BattleMusic::Stop();
@@ -665,6 +974,13 @@ static const char* FlurryAnim(Event event) {
 void OnEvent(Event event, int foe, float speed) {
     if (!sInArena) {
         return;
+    }
+    // While defending, Link's own moves already show these
+    if (sLive && (event == Event::BLOCKED || event == Event::DODGE || event == Event::HURT)) {
+        return;
+    }
+    if (event == Event::PARRY) {
+        StopLive();
     }
 
     switch (event) {
@@ -739,6 +1055,9 @@ void OnEvent(Event event, int foe, float speed) {
             PlayLinkOnce(gPlayerAnim_link_anchor_waitR2defense);
             break;
         case Event::PARRY:
+            // The counter: straight back at it
+            PlayLinkOnce(gPlayerAnim_link_fighter_normal_kiru, -1, 1.4f);
+            break;
         case Event::BLOCKED:
             PlayLinkOnce(gPlayerAnim_link_anchor_defense_hit);
             break;
@@ -755,7 +1074,7 @@ void OnEvent(Event event, int foe, float speed) {
     Player* player = GET_PLAYER(gPlayState);
     bool flurry = event >= Event::FLURRY_RIGHT && event <= Event::FLURRY_STAB;
     if (event == Event::SWORD || event == Event::JUMP_SLASH || event == Event::SHIELD_STRIKE ||
-        event == Event::SHIELD_BASH || event == Event::RALLY_RETURN || flurry) {
+        event == Event::SHIELD_BASH || event == Event::RALLY_RETURN || event == Event::PARRY || flurry) {
         Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_SWING);
     }
     if (event == Event::SWORD || event == Event::PUNCH || event == Event::KICK || event == Event::HEADBUTT ||
@@ -765,7 +1084,7 @@ void OnEvent(Event event, int foe, float speed) {
 
     bool lunges = event == Event::SWORD || event == Event::PUNCH || event == Event::SHIELD_STRIKE ||
                   event == Event::SHIELD_BASH || event == Event::KICK || event == Event::HEADBUTT ||
-                  event == Event::JUMP_SLASH || flurry;
+                  event == Event::JUMP_SLASH || event == Event::PARRY || flurry;
     if (lunges && foe >= 0) {
         sLungeFoe = foe;
         sLungeTimer = 0;
@@ -783,13 +1102,32 @@ static Color_RGB8 CounterColor(Counter counter) {
     }
 }
 
-void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int impact, Counter counter) {
-    int frozenFrames = freezeEnd - freezeStart;
+void UpdateDefend(int attacker, int timer, int glint, int impact, Counter counter) {
+    bool attacking = attacker >= 0 && attacker < (int)sFighters.size() && sInArena && sStage == Stage::FIGHT &&
+                     sFighters[attacker].alive;
+    if (attacking) {
+        if (!sLive || sLiveAttacker != attacker || timer <= 1) {
+            StartLive(attacker);
+        }
+        Player* player = GET_PLAYER(gPlayState);
+        sLiveEnding = false;
+        sDefendTimer = timer;
+        sGlint = glint;
+        sImpact = impact;
+        // A gold swing keeps tracking Link; the others commit to where he was when they glint
+        if (timer < glint || counter == Counter::PARRY_ONLY) {
+            sStrikePoint = player->actor.world.pos;
+        }
+        sStrikeArmed = !sStrikeLanded && timer >= glint && timer <= impact + 4;
+    } else if (sLive) {
+        sLiveEnding = true;
+        sStrikeArmed = false;
+    }
 
     for (int i = 0; i < static_cast<int>(sFighters.size()); i++) {
         Fighter& fighter = sFighters[i];
         fighter.stepTarget = i == attacker ? 1.0f : 0.0f;
-        fighter.frozen = i == attacker && timer >= freezeStart && timer < freezeEnd;
+        fighter.glinting = i == attacker && timer >= glint && timer < glint + GLINT_FRAMES;
         fighter.flash = CounterColor(counter);
 
         AnimationHeader* attack = (AnimationHeader*)fighter.def->attackAnim;
@@ -797,12 +1135,12 @@ void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int i
             continue;
         }
 
-        // Start the swing so that, counting the pause, the blow lands on the impact frame
+        // Start the swing so that the blow lands on the impact frame
         float lastFrame = Animation_GetLastFrame(attack);
         float hitFrame = fighter.def->hitFrame < 0.0f ? lastFrame : fighter.def->hitFrame;
-        float playing = static_cast<float>(std::max(1, impact - frozenFrames));
-        float speed = hitFrame > playing ? hitFrame / playing : 1.0f;
-        if (timer >= freezeStart + (impact - freezeEnd) - static_cast<int>(hitFrame / speed)) {
+        float impactFrame = static_cast<float>(impact);
+        float speed = hitFrame > impactFrame ? hitFrame / impactFrame : 1.0f;
+        if (timer >= impact - static_cast<int>(hitFrame / speed)) {
             Animation_Change(fighter.skelAnime, attack, speed, 0.0f, lastFrame, ANIMMODE_ONCE, -3.0f);
             fighter.attacking = true;
             fighter.reacting = false;
@@ -817,7 +1155,7 @@ void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int i
 void SetGuarding(bool guarding) {
     if (sGuarding != guarding) {
         sGuarding = guarding;
-        if (sInArena && !sLinkActing) {
+        if (sInArena && !sLinkActing && !sLive) {
             PlayStance(-4.0f);
         }
     }
@@ -930,8 +1268,11 @@ static bool DrawGlowingLimb(Gfx** disp, Gfx* dList, int limb, Vec3s* jointTable)
         return false;
     }
     for (const Fighter& fighter : sFighters) {
-        if (fighter.frozen && fighter.alive && fighter.skelAnime->jointTable == jointTable) {
-            return DrawTinted(disp, dList, fighter.flash, 255);
+        if (fighter.glinting && fighter.alive && fighter.skelAnime->jointTable == jointTable) {
+            const PartLimbs& part = fighter.def->weapon.Empty() ? fighter.def->head : fighter.def->weapon;
+            if (part.Empty() || InPart(part, limb, dList)) {
+                return DrawTinted(disp, dList, fighter.flash, 255);
+            }
         }
     }
     if (sGlowFoe < 0 || sGlowFoe >= (int)sFighters.size()) {
@@ -1041,6 +1382,11 @@ static void FreezeActors(void* actorRef, bool* result) {
     Player* player = GET_PLAYER(gPlayState);
 
     if (actor == &player->actor) {
+        if (sLive) {
+            *result = true;
+            BeforeLiveLink(player);
+            return;
+        }
         if (LinkAnimation_Update(gPlayState, &player->skelAnime) && sLinkActing) {
             sActingModelGroup = -1;
             PlayStance(-6.0f);
@@ -1048,8 +1394,11 @@ static void FreezeActors(void* actorRef, bool* result) {
         return;
     }
     for (Fighter& fighter : sFighters) {
-        if (!fighter.alive || fighter.actor != actor || fighter.frozen) {
+        if (!fighter.alive || fighter.actor != actor) {
             continue;
+        }
+        if (sStrikeArmed && IsLiveAttacker(fighter)) {
+            SubmitStrike(fighter);
         }
         bool done = SkelAnime_Update(fighter.skelAnime);
         if (fighter.dying) {
@@ -1279,10 +1628,12 @@ static void RegisterArena() {
         int32_t limb = va_arg(args, int32_t);
         Vec3s* jointTable = va_arg(args, Vec3s*);
 
+        CaptureStrikePoint(limb, dList, jointTable);
         if (DrawGlowingLimb(disp, dList, limb, jointTable)) {
             *should = false;
         }
     });
+    COND_HOOK(OnPlayDrawBegin, true, [] { sStrikePoints.clear(); });
     COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawDarkness);
     COND_HOOK(OnPlayDrawBegin, true, DarkenScene);
     COND_HOOK(OnPlayDrawEnd, true, DrawTransition);

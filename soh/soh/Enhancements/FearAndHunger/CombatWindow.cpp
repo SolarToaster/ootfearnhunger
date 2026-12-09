@@ -29,6 +29,7 @@ namespace FearHunger {
 static const ImVec4 sRed = ImVec4(1.0f, 0.3f, 0.25f, 1.0f);
 static const ImVec4 sGreen = ImVec4(0.3f, 1.0f, 0.4f, 1.0f);
 static const ImVec4 sGold = ImVec4(1.0f, 0.85f, 0.3f, 1.0f);
+static const ImVec4 sBlue = ImVec4(0.35f, 0.6f, 1.0f, 1.0f);
 static const ImVec4 sGrey = ImVec4(0.55f, 0.55f, 0.6f, 1.0f);
 static const ImVec4 sWhite = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
 static const ImU32 sAColor = IM_COL32(90, 90, 255, 255);
@@ -433,11 +434,18 @@ static void DrawDialogue(ImDrawList* draw, const Battle& battle) {
     } else if (phase == Phase::DEFEND) {
         int attacker = battle.Attacker();
         WrappedTextAt(At(666, 940), width, battle.Foes()[attacker].severing ? sRed : sGold, battle.Intent(attacker));
-        // No warning but the flash itself
         ImGui::SetWindowFontScale(1.1f * sScale);
-        ImGui::SetCursorScreenPos(At(666, 1020));
-        ButtonHint(gBBtnSymbolTex, sBColor, "Parry: white or gold flash");
-        ButtonHint(gABtnSymbolTex, sAColor, "Dodge: white or blue flash");
+        ImGui::SetCursorScreenPos(At(666, 990));
+        ImGui::TextColored(sWhite, "R  block, tap just before it lands to counter");
+        ImGui::SameLine(0.0f, 20.0f * sScale);
+        ButtonHint(gABtnSymbolTex, sAColor, "+ direction  dodge");
+        // What the glint on its weapon means
+        ImGui::SetCursorScreenPos(At(666, 1028));
+        ImGui::TextColored(sWhite, "White: block or dodge");
+        ImGui::SameLine(0.0f, 20.0f * sScale);
+        ImGui::TextColored(sGold, "Gold: follows you, block it");
+        ImGui::SameLine(0.0f, 20.0f * sScale);
+        ImGui::TextColored(sBlue, "Blue: breaks guards, dodge it");
         ImGui::SetWindowFontScale(1.5f * sScale);
     } else {
         WrappedTextAt(At(666, 940), width, sWhite, battle.Message());
