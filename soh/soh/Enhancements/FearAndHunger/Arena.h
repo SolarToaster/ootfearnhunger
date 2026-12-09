@@ -27,7 +27,8 @@ void OnEvent(Event event, int foe);
 // Each frame; attacker is -1 when nobody is attacking
 void UpdateDefend(int attacker, int timer, int impact);
 void SetGuarding(bool guarding);
-void HighlightFoe(int foe);
+// Lights up one part of a foe (a Part), or the whole foe with -1; foe -1 for none
+void SetGlow(int foe, int part);
 // Flashes the foe after delay frames, when the blow lands, and removes it if it died
 void HitFoe(int foe, bool killed, int delay);
 

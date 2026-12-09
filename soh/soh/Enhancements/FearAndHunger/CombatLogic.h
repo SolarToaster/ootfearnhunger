@@ -52,7 +52,7 @@ enum class Phase {
     FLED
 };
 
-enum class Sound { NONE, CURSOR, CONFIRM, CANCEL, DENIED, SWING, HIT, PARRY, HURT, TELL };
+enum class Sound { NONE, CURSOR, CONFIRM, CANCEL, DENIED, SWING, HIT, PARRY, HURT, TELL, OPEN };
 
 // What just happened, so it can be animated
 enum class Event {

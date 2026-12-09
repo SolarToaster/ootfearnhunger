@@ -48,7 +48,9 @@ void SkelAnime_DrawLimbLod(PlayState* play, s32 limbIndex, void** skeleton, Vec3
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, dList, limbIndex, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, dList);
+            }
         }
     }
 
@@ -108,7 +110,9 @@ void SkelAnime_DrawLod(PlayState* play, void** skeleton, Vec3s* jointTable, Over
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, dList, 1, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, dList);
+            }
         }
     }
     if (postLimbDraw != NULL) {
@@ -159,7 +163,9 @@ void SkelAnime_DrawFlexLimbLod(PlayState* play, s32 limbIndex, void** skeleton, 
             {
                 OPEN_DISPS(play->state.gfxCtx);
                 gSPMatrix(POLY_OPA_DISP++, *mtx, G_MTX_LOAD);
-                gSPDisplayList(POLY_OPA_DISP++, newDList);
+                if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, newDList, limbIndex, jointTable)) {
+                    gSPDisplayList(POLY_OPA_DISP++, newDList);
+                }
                 CLOSE_DISPS(play->state.gfxCtx);
             }
             (*mtx)++;
@@ -232,7 +238,9 @@ void SkelAnime_DrawFlexLod(PlayState* play, void** skeleton, Vec3s* jointTable, 
             MATRIX_TOMTX(mtx);
             gDPNoOpString(POLY_OPA_DISP++, "T5ST", 0);
             gSPMatrix(POLY_OPA_DISP++, mtx, G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, newDList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, newDList, 1, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, newDList);
+            }
             mtx++;
         } else if (limbDList != NULL) {
             MATRIX_TOMTX(mtx);
@@ -278,7 +286,9 @@ void SkelAnime_DrawLimbOpa(PlayState* play, s32 limbIndex, void** skeleton, Vec3
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, dList, limbIndex, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, dList);
+            }
         }
     }
 
@@ -359,7 +369,9 @@ void SkelAnime_DrawOpa(PlayState* play, void** skeleton, Vec3s* jointTable, Over
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, dList, 1, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, dList);
+            }
         }
     }
 
@@ -409,7 +421,9 @@ void SkelAnime_DrawFlexLimbOpa(PlayState* play, s32 limbIndex, void** skeleton, 
         if (newDList != NULL) {
             MATRIX_TOMTX(*limbMatricies);
             gSPMatrix(POLY_OPA_DISP++, *limbMatricies, G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, newDList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, newDList, limbIndex, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, newDList);
+            }
             (*limbMatricies)++;
         } else if (limbDList != NULL) {
             MATRIX_TOMTX(*limbMatricies);
@@ -478,7 +492,9 @@ void SkelAnime_DrawFlexOpa(PlayState* play, void** skeleton, Vec3s* jointTable, 
         if (newDList != NULL) {
             MATRIX_TOMTX(mtx);
             gSPMatrix(POLY_OPA_DISP++, mtx, G_MTX_LOAD);
-            gSPDisplayList(POLY_OPA_DISP++, newDList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &POLY_OPA_DISP, newDList, 1, jointTable)) {
+                gSPDisplayList(POLY_OPA_DISP++, newDList);
+            }
             mtx++;
         } else if (limbDList != NULL) {
             MATRIX_TOMTX(mtx);
@@ -577,7 +593,9 @@ Gfx* SkelAnime_DrawLimb(PlayState* play, s32 limbIndex, void** skeleton, Vec3s* 
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(gfx++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(gfx++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &gfx, dList, limbIndex, jointTable)) {
+                gSPDisplayList(gfx++, dList);
+            }
         }
     }
 
@@ -633,7 +651,9 @@ Gfx* SkelAnime_Draw(PlayState* play, void** skeleton, Vec3s* jointTable, Overrid
         Matrix_TranslateRotateZYX(&pos, &rot);
         if (dList != NULL) {
             gSPMatrix(gfx++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD);
-            gSPDisplayList(gfx++, dList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &gfx, dList, 1, jointTable)) {
+                gSPDisplayList(gfx++, dList);
+            }
         }
     }
 
@@ -678,7 +698,9 @@ Gfx* SkelAnime_DrawFlexLimb(PlayState* play, s32 limbIndex, void** skeleton, Vec
         if (newDList != NULL) {
             MATRIX_TOMTX(*mtx);
             gSPMatrix(gfx++, *mtx, G_MTX_LOAD);
-            gSPDisplayList(gfx++, newDList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &gfx, newDList, limbIndex, jointTable)) {
+                gSPDisplayList(gfx++, newDList);
+            }
             (*mtx)++;
         } else if (limbDList != NULL) {
             MATRIX_TOMTX(*mtx);
@@ -743,7 +765,9 @@ Gfx* SkelAnime_DrawFlex(PlayState* play, void** skeleton, Vec3s* jointTable, s32
         if (newDList != NULL) {
             MATRIX_TOMTX(mtx);
             gSPMatrix(gfx++, mtx, G_MTX_LOAD);
-            gSPDisplayList(gfx++, newDList);
+            if (GameInteractor_Should(VB_DRAW_SKELETON_LIMB, true, &gfx, newDList, 1, jointTable)) {
+                gSPDisplayList(gfx++, newDList);
+            }
             mtx++;
         } else if (limbDList != NULL) {
             MATRIX_TOMTX(mtx);

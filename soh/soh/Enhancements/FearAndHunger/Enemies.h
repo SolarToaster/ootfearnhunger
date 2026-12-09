@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "CombatLogic.h"
 
@@ -13,6 +14,19 @@ namespace FearHunger {
 enum class Music { NORMAL, BOSS };
 
 // Actor params are 16 bits, so this never matches a real value
+// In the same order as the target menu
+enum class Part { BODY, HEAD, WEAPON, LEGS };
+
+// Limbs by index (1 is the root, as in each enemy's limb list) or by display list asset name
+struct PartLimbs {
+    std::vector<int> limbs;
+    std::vector<const char*> displayLists;
+
+    bool Empty() const {
+        return limbs.empty() && displayLists.empty();
+    }
+};
+
 constexpr int ANY_PARAMS = 0x10000;
 
 // Everything the turn-based combat needs to know about one kind of enemy.
@@ -34,6 +48,11 @@ struct EnemyDef {
     // Some enemies wait small or hidden; zero keeps the actor's own scale
     float scale = 0.0f;
     bool (*canFight)(Actor* actor) = nullptr;
+    // Head, weapon arm and legs, for the glow when aiming. The body is every other limb.
+    // A part left empty lights up the whole enemy
+    PartLimbs head;
+    PartLimbs weapon;
+    PartLimbs legs;
 };
 
 // Call from a RegisterShipInitFunc. A later entry for the same actor and params replaces the earlier one

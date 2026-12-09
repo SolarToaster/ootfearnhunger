@@ -75,18 +75,34 @@ static void RegisterVanillaEnemies() {
     def.attackAnim = gStalfosDownSlashAnim;
     def.hitFrame = 8.0f;
     def.scale = 0.015f;
+    def.head = { { STALFOS_LIMB_HEAD, STALFOS_LIMB_JAW, STALFOS_LIMB_NECK_UPPER, STALFOS_LIMB_NECK_LOWER } };
+    def.weapon = { { STALFOS_LIMB_UPPERARM_R, STALFOS_LIMB_FOREARM_R, STALFOS_LIMB_HAND_R, STALFOS_LIMB_SWORD,
+                     STALFOS_LIMB_SHOULDER_ARMOR_R } };
+    def.legs = { { STALFOS_LIMB_THIGH_L, STALFOS_LIMB_LOWERLEG_L, STALFOS_LIMB_ANKLE_L, STALFOS_LIMB_FOOT_L,
+                   STALFOS_LIMB_THIGH_R, STALFOS_LIMB_LOWERLEG_R, STALFOS_LIMB_ANKLE_R, STALFOS_LIMB_FOOT_R } };
     RegisterEnemy(def);
 
     def = { ACTOR_EN_WF, ANY_PARAMS, { "Wolfos", 70, 10, 20 }, Music::NORMAL, offsetof(EnWf, skelAnime) };
     def.idleAnim = gWolfosWaitingAnim;
     def.attackAnim = gWolfosSlashingAnim;
     def.hitFrame = 10.0f;
+    def.head = { { WOLFOS_LIMB_HEAD, WOLFOS_LIMB_EYES } };
+    def.weapon = { { WOLFOS_LIMB_FRONT_RIGHT_UPPER_LEG, WOLFOS_LIMB_FRONT_RIGHT_LOWER_LEG, WOLFOS_LIMB_FRONT_RIGHT_CLAW,
+                     WOLFOS_LIMB_FRONT_LEFT_UPPER_LEG, WOLFOS_LIMB_FRONT_LEFT_LOWER_LEG,
+                     WOLFOS_LIMB_FRONT_LEFT_CLAW } };
+    def.legs = { { WOLFOS_LIMB_BACK_LEFT_THIGH, WOLFOS_LIMB_BACK_LEFT_SHIN, WOLFOS_LIMB_BACK_LEFT_PASTERN,
+                   WOLFOS_LIMB_BACK_LEFT_PAW, WOLFOS_LIMB_BACK_RIGHT_THIGH, WOLFOS_LIMB_BACK_RIGHT_SHIN,
+                   WOLFOS_LIMB_BACK_RIGHT_PASTERN, WOLFOS_LIMB_BACK_RIGHT_PAW } };
     RegisterEnemy(def);
 
     def = { ACTOR_EN_ZF, ANY_PARAMS, { "Lizalfos", 70, 10, 25 }, Music::NORMAL, offsetof(EnZf, skelAnime) };
     def.idleAnim = gZfCryingAnim;
     def.attackAnim = gZfSlashAnim;
     def.hitFrame = 10.0f;
+    def.head = { { ENZF_LIMB_HEAD, ENZF_LIMB_JAW, ENZF_LIMB_NECK } };
+    def.weapon = { { ENZF_LIMB_RIGHT_UPPER_ARM, ENZF_LIMB_RIGHT_FOREARM, ENZF_LIMB_SWORD } };
+    def.legs = { { ENZF_LIMB_RIGHT_THIGH, ENZF_LIMB_RIGHT_SHIN, ENZF_LIMB_RIGHT_FOOT, ENZF_LIMB_LEFT_THIGH,
+                   ENZF_LIMB_LEFT_SHIN, ENZF_LIMB_LEFT_FOOT } };
     RegisterEnemy(def);
     def.params = ENZF_TYPE_DINOLFOS;
     def.stats = { "Dinolfos", 110, 16, 30 };
@@ -101,6 +117,10 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20 }, Music::NORMAL, offsetof(EnMb, skelAnime) };
     def.idleAnim = gEnMbSpearStandStillAnim;
     def.attackAnim = gEnMbSpearChargeAnim;
+    // Moblin limbs: 7 head, 9 to 13 left arm and weapon, 20 to 28 legs
+    def.head = { { 7, 8 } };
+    def.weapon = { { 9, 10, 11, 12, 13 } };
+    def.legs = { { 20, 21, 22, 23, 24, 25, 26, 27, 28 } };
     RegisterEnemy(def);
     def.params = 0;
     def.stats = { "Club Moblin", 140, 20, 40 };
@@ -113,6 +133,14 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_RD, ANY_PARAMS, { "ReDead", 90, 14, 10 }, Music::NORMAL, offsetof(EnRd, skelAnime) };
     def.idleAnim = gGibdoRedeadIdleAnim;
     def.attackAnim = gGibdoRedeadGrabStartAnim;
+    def.head = { {}, { gRedeadHeadDL, gGibdoHeadDL } };
+    def.weapon = { {},
+                   { gRedeadRightUpperArmDL, gRedeadRightForearmDL, gRedeadRightHandDL, gGibdoRightUpperArmDL,
+                     gGibdoRightForearmDL, gGibdoRightHandDL } };
+    def.legs = { {},
+                 { gRedeadLeftThighDL, gRedeadLeftShinDL, gRedeadLeftFootDL, gRedeadRightThighDL, gRedeadRightShinDL,
+                   gRedeadRightFootDL, gGibdoLeftThighDL, gGibdoLeftShinDL, gGibdoLeftFootDL, gGibdoRightThighDL,
+                   gGibdoRightShinDL, gGibdoRightFootDL } };
     RegisterEnemy(def);
 
     def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50 }, Music::BOSS, offsetof(EnIk, skelAnime) };
@@ -120,6 +148,10 @@ static void RegisterVanillaEnemies() {
     def.idleSpeed = 0.0f;
     def.attackAnim = gIronKnuckleVerticalAttackAnim;
     def.hitFrame = 20.0f;
+    def.head = {
+        {}, { gIronKnuckleHelmetDL, gIronKnuckleGerudoHeadDL, gIronKnuckleHelmetMarkingDL, gIronKnuckleNabooruHelmetDL }
+    };
+    def.weapon = { {}, { gIronKnuckleAxeDL } };
     // Nabooru has a story fight of her own
     def.canFight = [](Actor* actor) { return (actor->params & 0xFF) != 0; };
     RegisterEnemy(def);
@@ -127,6 +159,8 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_DEKUBABA, ANY_PARAMS, { "Deku Baba", 40, 8, 10 }, Music::NORMAL, offsetof(EnDekubaba, skelAnime) };
     def.idleAnim = gDekuBabaFastChompAnim;
     def.attackAnim = gDekuBabaPauseChompAnim;
+    def.head = { {}, { gDekuBabaUpperJawDL, gDekuBabaLowerJawDL } };
+    def.weapon = def.head;
     RegisterEnemy(def);
 
     def = { ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10 }, Music::NORMAL, offsetof(EnTite, skelAnime) };

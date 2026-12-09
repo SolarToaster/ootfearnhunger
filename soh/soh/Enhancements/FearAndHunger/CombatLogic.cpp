@@ -470,6 +470,7 @@ StepResult Battle::Step(const Input& input) {
                 StartDefend(result);
             } else {
                 StartTurn();
+                result.sound = Sound::OPEN;
             }
             break;
         case Phase::DEFEND_RESULT:
@@ -485,6 +486,7 @@ StepResult Battle::Step(const Input& input) {
                 ResolveAction(result);
             } else {
                 StartTurn();
+                result.sound = Sound::OPEN;
             }
             break;
         case Phase::WON:

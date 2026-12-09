@@ -72,6 +72,9 @@ static void PlaySound(Sound sound) {
         case Sound::TELL:
             Sfx_PlaySfxCentered(NA_SE_SY_ATTENTION_ON);
             break;
+        case Sound::OPEN:
+            Sfx_PlaySfxCentered(NA_SE_SY_WIN_OPEN);
+            break;
         case Sound::NONE:
             break;
     }
@@ -239,7 +242,11 @@ static void RunBattle(Player* player) {
         Arena::UpdateDefend(-1, 0, 0);
     }
     Arena::SetGuarding(sBattle->IsGuarding());
-    Arena::HighlightFoe(sBattle->SelectedFoe());
+    if (phase == Phase::TARGET) {
+        Arena::SetGlow(sBattle->SelectedFoe(), sBattle->Cursor());
+    } else {
+        Arena::SetGlow(sBattle->SelectedFoe(), -1);
+    }
 
     if (result.damage > 0) {
         Health_ChangeBy(gPlayState, -result.damage);

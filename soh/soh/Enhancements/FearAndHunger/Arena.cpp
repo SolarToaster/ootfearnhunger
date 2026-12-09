@@ -1,5 +1,6 @@
 // The fight takes place on the ground where Link stood, closed in by darkness, with everything else frozen
 #include <algorithm>
+#include <cstring>
 #include <utility>
 
 #include "Arena.h"
@@ -33,9 +34,9 @@ namespace FearHunger::Arena {
 
 enum class Stage { NONE, ZOOM, ARRIVE, FIGHT, FADE_OUT, FADE_IN };
 
-constexpr int ZOOM_FRAMES = 18;
-constexpr int ARRIVE_FRAMES = 10;
-constexpr int FADE_FRAMES = 8;
+constexpr int ZOOM_FRAMES = 12;
+constexpr int ARRIVE_FRAMES = 7;
+constexpr int FADE_FRAMES = 6;
 constexpr float FOE_DISTANCE = 140.0f;
 constexpr float MELEE_DISTANCE = 60.0f;
 constexpr int LUNGE_FRAMES = 22;
@@ -89,6 +90,8 @@ static bool sLinkActing = false;
 static int sLungeFoe = -1;
 static int sLungeTimer = 0;
 static float sLungeStep = 0.0f;
+static int sGlowFoe = -1;
+static int sGlowPart = -1;
 
 // A point on the arena floor, measured from Link towards the enemies and to the right of the screen
 static Vec3f ArenaPoint(float forward, float right, float up) {
@@ -427,7 +430,7 @@ void Begin(const std::vector<Actor*>& foes, Music music) {
     }
     sStage = Stage::ZOOM;
     sTimer = 0;
-    Sfx_PlaySfxCentered(NA_SE_EV_FANTOM_WARP_L);
+    Sfx_PlaySfxCentered(NA_SE_SY_LOCK_ON);
     BattleMusic::Start(music);
 }
 
@@ -518,6 +521,7 @@ bool IsReady() {
 
 void Leave() {
     FlushHits();
+    sGlowFoe = -1;
     sStage = Stage::FADE_OUT;
     sTimer = 0;
     BattleMusic::Stop();
@@ -535,6 +539,7 @@ void Reset(bool restore) {
         BattleMusic::Forget();
     }
     sFighters.clear();
+    sGlowFoe = -1;
     sStage = Stage::NONE;
 }
 
@@ -616,10 +621,62 @@ void SetGuarding(bool guarding) {
     }
 }
 
-void HighlightFoe(int foe) {
-    if (sInArena && foe >= 0 && sFighters[foe].alive && sFighters[foe].actor->colorFilterTimer <= 2) {
-        Actor_SetColorFilter(sFighters[foe].actor, 0, 255, 0, 2);
+void SetGlow(int foe, int part) {
+    sGlowFoe = foe;
+    sGlowPart = part;
+}
+
+// Limb display lists are asset paths; compare the names after the last slash
+static bool SameAsset(Gfx* dList, const char* name) {
+    const char* path = reinterpret_cast<const char*>(dList);
+    if (dList == nullptr || strncmp(path, "__OTR__", 7) != 0) {
+        return false;
     }
+    const char* a = strrchr(path, '/');
+    const char* b = strrchr(name, '/');
+    return strcmp(a != nullptr ? a + 1 : path, b != nullptr ? b + 1 : name) == 0;
+}
+
+static bool InPart(const PartLimbs& part, int limb, Gfx* dList) {
+    if (std::find(part.limbs.begin(), part.limbs.end(), limb) != part.limbs.end()) {
+        return true;
+    }
+    return std::any_of(part.displayLists.begin(), part.displayLists.end(),
+                       [dList](const char* name) { return SameAsset(dList, name); });
+}
+
+static bool ShouldGlow(const EnemyDef& def, int limb, Gfx* dList) {
+    const PartLimbs* parts[] = { &def.head, &def.weapon, &def.legs };
+
+    if (sGlowPart < 0) {
+        return true;
+    }
+    if (sGlowPart == static_cast<int>(Part::BODY)) {
+        return std::none_of(std::begin(parts), std::end(parts),
+                            [&](const PartLimbs* part) { return InPart(*part, limb, dList); });
+    }
+    const PartLimbs& part = *parts[sGlowPart - 1];
+    return part.Empty() || InPart(part, limb, dList);
+}
+
+// Draws the limb lit up when it belongs to the part being aimed at
+static bool DrawGlowingLimb(Gfx** disp, Gfx* dList, int limb, Vec3s* jointTable) {
+    if (!sInArena || sGlowFoe < 0 || sGlowFoe >= (int)sFighters.size()) {
+        return false;
+    }
+    const Fighter& fighter = sFighters[sGlowFoe];
+    if (!fighter.alive || fighter.skelAnime->jointTable != jointTable || !ShouldGlow(*fighter.def, limb, dList)) {
+        return false;
+    }
+
+    int pulse = 150 + (int)(80.0f * sinf(gPlayState->gameplayFrames * 0.25f));
+    Gfx* gfx = *disp;
+    gDPSetGrayscaleColor(gfx++, 255, 225, 120, pulse);
+    gSPGrayscale(gfx++, true);
+    gSPDisplayList(gfx++, dList);
+    gSPGrayscale(gfx++, false);
+    *disp = gfx;
+    return true;
 }
 
 static bool OtherMinibossLizalfos(Actor* actor) {
@@ -825,6 +882,16 @@ static void DrawTransition() {
 
 static void RegisterArena() {
     COND_HOOK(ShouldActorUpdate, true, FreezeActors);
+    COND_VB_SHOULD(VB_DRAW_SKELETON_LIMB, true, {
+        Gfx** disp = va_arg(args, Gfx**);
+        Gfx* dList = va_arg(args, Gfx*);
+        int32_t limb = va_arg(args, int32_t);
+        Vec3s* jointTable = va_arg(args, Vec3s*);
+
+        if (DrawGlowingLimb(disp, dList, limb, jointTable)) {
+            *should = false;
+        }
+    });
     COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawDarkness);
     COND_HOOK(OnPlayDrawEnd, true, DrawTransition);
 }

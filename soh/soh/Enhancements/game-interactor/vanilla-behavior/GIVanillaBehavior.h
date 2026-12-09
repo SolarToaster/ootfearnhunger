@@ -4098,6 +4098,18 @@ typedef enum {
     // ```c
     // true
     // ```
+    // Drawing one limb of a skeleton, after its matrix is loaded.
+    // #### `args`
+    // - `Gfx**` (the display list being written)
+    // - `Gfx*` (the limb's display list)
+    // - `s32` (limb index, starting at 1)
+    // - `Vec3s*` (the skeleton's joint table, unique to each SkelAnime)
+    VB_DRAW_SKELETON_LIMB,
+
+    // #### `result`
+    // ```c
+    // true
+    // ```
     // Whether the chest game shopkeeper wipes the scene's chest flags and keys on spawn.
     // #### `args`
     // - `*EnTakaraMan`
