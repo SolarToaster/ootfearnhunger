@@ -19,6 +19,7 @@ extern "C" {
 #include "macros.h"
 #include "variables.h"
 #include "textures/icon_item_static/icon_item_static.h"
+#include "textures/parameter_static/parameter_static.h"
 extern PlayState* gPlayState;
 }
 
@@ -43,6 +44,8 @@ static const char* sPageTiles[3][4] = {
     { gPauseSelectItem11Tex, gPauseSelectItem12Tex, gPauseSelectItem13Tex, gPauseSelectItem14Tex },
     { gPauseSelectItem21Tex, gPauseSelectItem22Tex, gPauseSelectItem23Tex, gPauseSelectItem24Tex },
 };
+static const char* sHearts[5] = { gHeartEmptyTex, gHeartQuarterTex, gHeartHalfTex, gHeartThreeQuarterTex,
+                                  gHeartFullTex };
 static const char* sCursorCorners[4] = { gPauseMenuCursorTopLeftTex, gPauseMenuCursorTopRightTex,
                                          gPauseMenuCursorBottomLeftTex, gPauseMenuCursorBottomRightTex };
 
@@ -83,6 +86,11 @@ static void LoadTextures() {
     for (const char* corner : sCursorCorners) {
         gui->LoadGuiTexture(corner, corner, "", ImVec4(1, 1, 1, 1));
     }
+    for (const char* heart : sHearts) {
+        gui->LoadGuiTexture(heart, heart, "", ImVec4(1, 1, 1, 1));
+    }
+    gui->LoadGuiTexture(gMagicMeterEndTex, gMagicMeterEndTex, "", ImVec4(1, 1, 1, 1));
+    gui->LoadGuiTexture(gMagicMeterMidTex, gMagicMeterMidTex, "", ImVec4(1, 1, 1, 1));
     gui->LoadGuiTexture(gABtnSymbolTex, gABtnSymbolTex, "", ImVec4(1, 1, 1, 1));
     gui->LoadGuiTexture(gBBtnSymbolTex, gBBtnSymbolTex, "", ImVec4(1, 1, 1, 1));
 }
@@ -160,23 +168,50 @@ static void ButtonHint(const char* texture, ImU32 color, const char* text) {
     ImGui::SameLine(0.0f, 20.0f * sScale);
 }
 
-static std::string LinkStatus() {
-    int hearts = gSaveContext.health / 16;
-    int quarters = (gSaveContext.health % 16) / 4;
-    std::string text = "Link  HP " + std::to_string(hearts) + (quarters ? "." + std::to_string(quarters * 25) : "") +
-                       "/" + std::to_string(gSaveContext.healthCapacity / 16);
-    if (gSaveContext.magicLevel > 0) {
-        text += "  MP " + std::to_string(gSaveContext.magic) + "/" + std::to_string(gSaveContext.magicCapacity);
+// The game's own hearts, ten to a row, and magic meter
+static void DrawHearts(ImDrawList* draw, ImVec2 pos) {
+    auto gui = Gui();
+    float size = 26.0f * sScale;
+    int count = gSaveContext.healthCapacity / 16;
+
+    for (int i = 0; i < count; i++) {
+        int quarters = std::clamp((gSaveContext.health - i * 16) / 4, 0, 4);
+        ImVec2 p0 = ImVec2(pos.x + (i % 10) * (size + 2.0f * sScale), pos.y + (i / 10) * (size + 2.0f * sScale));
+        draw->AddImage(gui->GetTextureByName(sHearts[quarters]), p0, ImVec2(p0.x + size, p0.y + size), ImVec2(0, 0),
+                       ImVec2(1, 1), quarters == 0 ? IM_COL32(50, 40, 60, 255) : IM_COL32(255, 70, 50, 255));
     }
-    return text;
+}
+
+static void DrawMagic(ImDrawList* draw, ImVec2 pos) {
+    if (gSaveContext.magicLevel <= 0 || gSaveContext.magicCapacity <= 0) {
+        return;
+    }
+    auto gui = Gui();
+    float unit = 2.0f * sScale;
+    float height = 16.0f * unit;
+    float end = 8.0f * unit;
+    float middle = gSaveContext.magicCapacity * unit;
+    ImU32 frame = IM_COL32(255, 255, 255, 255);
+    ImTextureID endTex = gui->GetTextureByName(gMagicMeterEndTex);
+
+    draw->AddImage(endTex, pos, ImVec2(pos.x + end, pos.y + height), ImVec2(0, 0), ImVec2(1, 1), frame);
+    draw->AddImage(gui->GetTextureByName(gMagicMeterMidTex), ImVec2(pos.x + end, pos.y),
+                   ImVec2(pos.x + end + middle, pos.y + height), ImVec2(0, 0), ImVec2(1, 1), frame);
+    draw->AddImage(endTex, ImVec2(pos.x + end + middle, pos.y), ImVec2(pos.x + end * 2 + middle, pos.y + height),
+                   ImVec2(1, 0), ImVec2(0, 1), frame);
+    draw->AddRectFilled(ImVec2(pos.x + end, pos.y + 3 * unit),
+                        ImVec2(pos.x + end + gSaveContext.magic * unit, pos.y + height - 3 * unit),
+                        IM_COL32(0, 200, 0, 255));
 }
 
 static void DrawParty(const Body& body) {
     static const char* names[] = { "L.Arm", "R.Arm", "L.Leg", "R.Leg" };
 
-    TextAt(At(24, 255), sGreen, LinkStatus());
+    TextAt(At(24, 220), sGreen, "Link");
+    DrawHearts(ImGui::GetWindowDrawList(), At(24, 262));
+    DrawMagic(ImGui::GetWindowDrawList(), At(24, 330));
     for (int i = 0; i < LIMB_COUNT; i++) {
-        ImVec2 pos = At(44.0f + (i % 2) * 190.0f, 300.0f + (i / 2) * 40.0f);
+        ImVec2 pos = At(44.0f + (i % 2) * 190.0f, 380.0f + (i / 2) * 40.0f);
         if (body.Has(i)) {
             TextAt(pos, body.hp[i] < 50 ? sGold : sWhite, std::string(names[i]) + " " + std::to_string(body.hp[i]));
         } else {

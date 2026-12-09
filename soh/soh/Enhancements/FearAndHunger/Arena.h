@@ -31,6 +31,10 @@ void SetGuarding(bool guarding);
 void SetGlow(int foe, int part);
 // Flashes the foe after delay frames, when the blow lands, and removes it if it died
 void HitFoe(int foe, bool killed, int delay, bool explosive = false);
+// No hits or deaths left to play out
+bool Settled();
+// A taunt now and then from a foe
+void NewTurn();
 // Lets go of Link after a hookshot dragged him to a foe
 void ReleasePull();
 

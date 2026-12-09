@@ -13,6 +13,7 @@
 extern "C" {
 #include "z64.h"
 #include "functions.h"
+#include "variables.h"
 extern char** sequenceMap;
 extern size_t sequenceMapSize;
 }
@@ -23,7 +24,9 @@ static std::vector<uint16_t> sCustomNormal;
 static std::vector<uint16_t> sCustomBoss;
 static bool sScanned = false;
 static bool sPlaying = false;
-static u16 sPrevious = NA_BGM_DISABLED;
+// One of the four volume multipliers each music player has; the game uses this one to quieten music while
+// Link talks, so it is free during a fight
+constexpr u8 VOLUME_SLOT = 2;
 
 static void ScanCustomTracks() {
     sScanned = true;
@@ -69,15 +72,22 @@ static void StopPlayer(u8 player) {
     Audio_QueueSeqCmd(0x100000FF | (player << 24) | (10 << 16));
 }
 
+// The battle track plays on the second music player while the area's music keeps running, silenced,
+// on the main one, so it carries on where it was once the fight is over
 void Start(Music music) {
-    if (!sPlaying) {
-        sPrevious = func_800FA0B4(SEQ_PLAYER_BGM_MAIN);
+    if (sPlaying) {
+        return;
     }
     sPlaying = true;
 
-    // The layer the game fades in when enemies are near
+    Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, VOLUME_SLOT, 0, 8);
     StopPlayer(SEQ_PLAYER_BGM_SUB);
-    Audio_QueuePreviewSeqCmd(ChooseTrack(music));
+    for (u8 slot = 0; slot < 4; slot++) {
+        Audio_SetVolScale(SEQ_PLAYER_BGM_SUB, slot, 0x7F, 0);
+    }
+    gAudioContext.seqReplaced[SEQ_PLAYER_BGM_SUB] = 1;
+    gAudioContext.seqToPlay[SEQ_PLAYER_BGM_SUB] = ChooseTrack(music);
+    Audio_QueueSeqCmd((SEQ_PLAYER_BGM_SUB << 24) | 1);
 }
 
 void Stop() {
@@ -85,16 +95,13 @@ void Stop() {
         return;
     }
     sPlaying = false;
-
-    if (sPrevious == NA_BGM_DISABLED) {
-        StopPlayer(SEQ_PLAYER_BGM_MAIN);
-    } else {
-        Audio_QueuePreviewSeqCmd(sPrevious);
-    }
+    StopPlayer(SEQ_PLAYER_BGM_SUB);
+    Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, VOLUME_SLOT, 0x7F, 10);
 }
 
 void Forget() {
     sPlaying = false;
+    Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, VOLUME_SLOT, 0x7F, 0);
 }
 
 } // namespace FearHunger::BattleMusic

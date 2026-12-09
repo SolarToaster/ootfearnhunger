@@ -75,6 +75,13 @@ static void RegisterVanillaEnemies() {
     def.attackAnim = gStalfosDownSlashAnim;
     def.hitFrame = 8.0f;
     def.scale = 0.015f;
+    def.hurtAnim = gStalfosFlinchFromHitFrontAnim;
+    def.deathAnim = gStalfosFallOverBackwardsAnim;
+    def.attackVoice = NA_SE_EN_STAL_SAKEBI;
+    def.attackSound = NA_SE_IT_SWORD_SWING_HARD;
+    def.hurtVoice = NA_SE_EN_STAL_DAMAGE;
+    def.deathVoice = NA_SE_EN_STAL_DEAD;
+    def.tauntVoice = NA_SE_EN_STAL_WARAU;
     def.head = { { STALFOS_LIMB_HEAD, STALFOS_LIMB_JAW, STALFOS_LIMB_NECK_UPPER, STALFOS_LIMB_NECK_LOWER } };
     def.weapon = { { STALFOS_LIMB_UPPERARM_R, STALFOS_LIMB_FOREARM_R, STALFOS_LIMB_HAND_R, STALFOS_LIMB_SWORD,
                      STALFOS_LIMB_SHOULDER_ARMOR_R } };
@@ -86,6 +93,12 @@ static void RegisterVanillaEnemies() {
     def.idleAnim = gWolfosWaitingAnim;
     def.attackAnim = gWolfosSlashingAnim;
     def.hitFrame = 10.0f;
+    def.hurtAnim = gWolfosDamagedAnim;
+    def.deathAnim = gWolfosRearingUpFallingOverAnim;
+    def.attackVoice = NA_SE_EN_WOLFOS_ATTACK;
+    def.hurtVoice = NA_SE_EN_WOLFOS_DAMAGE;
+    def.deathVoice = NA_SE_EN_WOLFOS_DEAD;
+    def.tauntVoice = NA_SE_EN_WOLFOS_CRY;
     def.head = { { WOLFOS_LIMB_HEAD, WOLFOS_LIMB_EYES } };
     def.weapon = { { WOLFOS_LIMB_FRONT_RIGHT_UPPER_LEG, WOLFOS_LIMB_FRONT_RIGHT_LOWER_LEG, WOLFOS_LIMB_FRONT_RIGHT_CLAW,
                      WOLFOS_LIMB_FRONT_LEFT_UPPER_LEG, WOLFOS_LIMB_FRONT_LEFT_LOWER_LEG,
@@ -99,6 +112,13 @@ static void RegisterVanillaEnemies() {
     def.idleAnim = gZfCryingAnim;
     def.attackAnim = gZfSlashAnim;
     def.hitFrame = 10.0f;
+    def.hurtAnim = gZfKnockedBackAnim;
+    def.deathAnim = gZfDyingAnim;
+    def.attackVoice = NA_SE_EN_RIZA_ATTACK;
+    def.attackSound = NA_SE_IT_SWORD_SWING_HARD;
+    def.hurtVoice = NA_SE_EN_RIZA_DAMAGE;
+    def.deathVoice = NA_SE_EN_RIZA_DEAD;
+    def.tauntVoice = NA_SE_EN_RIZA_CRY;
     def.head = { { ENZF_LIMB_HEAD, ENZF_LIMB_JAW, ENZF_LIMB_NECK } };
     def.weapon = { { ENZF_LIMB_RIGHT_UPPER_ARM, ENZF_LIMB_RIGHT_FOREARM, ENZF_LIMB_SWORD } };
     def.legs = { { ENZF_LIMB_RIGHT_THIGH, ENZF_LIMB_RIGHT_SHIN, ENZF_LIMB_RIGHT_FOOT, ENZF_LIMB_LEFT_THIGH,
@@ -117,6 +137,12 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20, true }, Music::NORMAL, offsetof(EnMb, skelAnime) };
     def.idleAnim = gEnMbSpearStandStillAnim;
     def.attackAnim = gEnMbSpearChargeAnim;
+    def.hurtAnim = gEnMbSpearDamagedFromFrontAnim;
+    def.attackVoice = NA_SE_EN_MORIBLIN_ATTACK;
+    def.attackSound = NA_SE_EN_MORIBLIN_SPEAR_AT;
+    def.hurtVoice = NA_SE_EN_MORIBLIN_VOICE;
+    def.deathVoice = NA_SE_EN_MORIBLIN_DEAD;
+    def.tauntVoice = NA_SE_EN_MORIBLIN_VOICE;
     // Moblin limbs: 7 head, 9 to 13 left arm and weapon, 20 to 28 legs
     def.head = { { 7, 8 } };
     def.weapon = { { 9, 10, 11, 12, 13 } };
@@ -127,12 +153,20 @@ static void RegisterVanillaEnemies() {
     def.idleAnim = gEnMbClubStandStillClubDownAnim;
     def.attackAnim = gEnMbClubStrikeDownAnim;
     def.hitFrame = 6.0f;
+    def.hurtAnim = gEnMbClubDamagedKneelAnim;
+    def.deathAnim = gEnMbClubFallOnItsBackAnim;
+    def.attackSound = NA_SE_EN_MONBLIN_HAM_DOWN;
     def.music = Music::BOSS;
     RegisterEnemy(def);
 
     def = { ACTOR_EN_RD, ANY_PARAMS, { "ReDead", 90, 14, 10 }, Music::NORMAL, offsetof(EnRd, skelAnime) };
     def.idleAnim = gGibdoRedeadIdleAnim;
     def.attackAnim = gGibdoRedeadGrabStartAnim;
+    def.hurtAnim = gGibdoRedeadDamageAnim;
+    def.deathAnim = gGibdoRedeadDeathAnim;
+    def.attackVoice = NA_SE_EN_REDEAD_ATTACK;
+    def.hurtVoice = NA_SE_EN_REDEAD_DAMAGE;
+    def.deathVoice = NA_SE_EN_REDEAD_DEAD;
     def.head = { {}, { gRedeadHeadDL, gGibdoHeadDL } };
     def.weapon = { {},
                    { gRedeadRightUpperArmDL, gRedeadRightForearmDL, gRedeadRightHandDL, gGibdoRightUpperArmDL,
@@ -148,6 +182,12 @@ static void RegisterVanillaEnemies() {
     def.idleSpeed = 0.0f;
     def.attackAnim = gIronKnuckleVerticalAttackAnim;
     def.hitFrame = 20.0f;
+    def.hurtAnim = gIronKnuckleFrontHitAnim;
+    def.deathAnim = gIronKnuckleDeathAnim;
+    def.attackSound = NA_SE_EN_IRONNACK_SWING_AXE;
+    def.hurtVoice = NA_SE_EN_IRONNACK_DAMAGE;
+    def.deathVoice = NA_SE_EN_IRONNACK_DEAD;
+    def.armored = true;
     def.head = {
         {}, { gIronKnuckleHelmetDL, gIronKnuckleGerudoHeadDL, gIronKnuckleHelmetMarkingDL, gIronKnuckleNabooruHelmetDL }
     };
@@ -159,6 +199,10 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_DEKUBABA, ANY_PARAMS, { "Deku Baba", 40, 8, 10 }, Music::NORMAL, offsetof(EnDekubaba, skelAnime) };
     def.idleAnim = gDekuBabaFastChompAnim;
     def.attackAnim = gDekuBabaPauseChompAnim;
+    def.attackVoice = NA_SE_EN_DEKU_JR_ATTACK;
+    def.hurtVoice = NA_SE_EN_DEKU_DAMAGE;
+    def.deathVoice = NA_SE_EN_DEKU_JR_DEAD;
+    def.tauntVoice = NA_SE_EN_DEKU_JR_MOUTH;
     def.head = { {}, { gDekuBabaUpperJawDL, gDekuBabaLowerJawDL } };
     def.weapon = def.head;
     RegisterEnemy(def);
@@ -166,11 +210,17 @@ static void RegisterVanillaEnemies() {
     def = { ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10 }, Music::NORMAL, offsetof(EnTite, skelAnime) };
     def.idleAnim = object_tite_Anim_0012E4;
     def.attackAnim = object_tite_Anim_00083C;
+    def.attackVoice = NA_SE_EN_STAL_JUMP;
+    def.hurtVoice = NA_SE_EN_TEKU_DAMAGE;
+    def.deathVoice = NA_SE_EN_TEKU_DEAD;
     RegisterEnemy(def);
 
     def = { ACTOR_EN_FIREFLY, ANY_PARAMS, { "Keese", 20, 4, 0 }, Music::NORMAL, offsetof(EnFirefly, skelAnime) };
     def.idleAnim = gKeeseFlyAnim;
     def.attackAnim = gKeeseFlyAnim;
+    def.attackVoice = NA_SE_EN_FFLY_ATTACK;
+    def.deathVoice = NA_SE_EN_FFLY_DEAD;
+    def.tauntVoice = NA_SE_EN_FFLY_FLY;
     def.height = 45.0f;
     RegisterEnemy(def);
 
@@ -178,6 +228,10 @@ static void RegisterVanillaEnemies() {
     def.idleAnim = gOctorokFloatAnim;
     def.attackAnim = gOctorokShootAnim;
     def.hitFrame = 6.0f;
+    def.hurtAnim = gOctorokHitAnim;
+    def.deathAnim = gOctorokDieAnim;
+    def.attackSound = NA_SE_EN_NUTS_THROW;
+    def.deathVoice = NA_SE_EN_OCTAROCK_DEAD1;
     RegisterEnemy(def);
 }
 

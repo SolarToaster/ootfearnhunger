@@ -43,6 +43,17 @@ struct EnemyDef {
     const char* attackAnim = nullptr;
     // Frame of attackAnim where the blow lands; below zero means the last frame
     float hitFrame = -1.0f;
+    const char* hurtAnim = nullptr;
+    const char* deathAnim = nullptr;
+    // Sound effect ids; zero for none
+    uint16_t attackVoice = 0;
+    uint16_t attackSound = 0;
+    uint16_t hurtVoice = 0;
+    uint16_t deathVoice = 0;
+    // Now and then at the start of a turn
+    uint16_t tauntVoice = 0;
+    // Hits clank instead of cutting
+    bool armored = false;
     // How far off the ground it fights, for flyers
     float height = 0.0f;
     // Some enemies wait small or hidden; zero keeps the actor's own scale

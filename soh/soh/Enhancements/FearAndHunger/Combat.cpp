@@ -356,7 +356,15 @@ static void RunBattle(Player* player) {
 
     Loadout ammoBefore = sLoadout;
     StepResult result = sBattle->Step(ReadInput(&gPlayState->state.input[0]));
-    PlaySound(result.sound);
+    // The arena plays swings and hits as they happen on screen
+    bool animated =
+        HitDelay(result.event) > 0 || result.event == Event::JUMP_SLASH || result.event == Event::SHIELD_BASH;
+    if (!(animated && (result.sound == Sound::SWING || result.sound == Sound::HIT))) {
+        PlaySound(result.sound);
+    }
+    if (result.sound == Sound::OPEN) {
+        Arena::NewTurn();
+    }
     SpendAmmo(ammoBefore);
     bool explosive = false;
     if (result.event != Event::NONE) {
@@ -405,6 +413,10 @@ static void RunBattle(Player* player) {
     }
 
     if (phase == Phase::WON) {
+        // Let the last death play out first
+        if (!Arena::Settled()) {
+            return;
+        }
         Notify("Victory");
         player->invincibilityTimer = -20;
         Arena::Leave();

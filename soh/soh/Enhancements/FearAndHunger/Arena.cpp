@@ -6,6 +6,7 @@
 #include "Arena.h"
 #include "BattleMusic.h"
 #include "Combat.h"
+#include "Graveyard.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/ShipInit.hpp"
@@ -54,6 +55,9 @@ struct Fighter {
     int hitTimer = -1;
     bool dies = false;
     bool explodes = false;
+    bool dying = false;
+    int dyingTimer = 0;
+    bool reacting = false;
 
     // Put back if the actor survives
     PosRot home;
@@ -115,6 +119,12 @@ static float GroundBelow(Vec3f point) {
     point.y += 80.0f;
     float ground = BgCheck_EntityRaycastFloor3(&gPlayState->colCtx, &poly, &bgId, &point);
     return (ground == BGCHECK_Y_MIN || fabsf(ground - sLinkPos.y) > 100.0f) ? sLinkPos.y : ground;
+}
+
+static void PlayFoeSound(const Fighter& fighter, u16 sfx) {
+    if (sfx != 0) {
+        Audio_PlayActorSound2(fighter.actor, sfx);
+    }
 }
 
 static void PlayIdle(Fighter& fighter, float morph) {
@@ -404,6 +414,7 @@ static void LeaveArena() {
     player->actor.shape.rot.y = player->actor.world.rot.y = player->yaw = sYaw;
 
     gPlayState->envCtx.sunMoonDisabled = sPrevSunMoonDisabled;
+    Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_ALL);
 
     if (sCamId != SUBCAM_NONE) {
         Play_ChangeCameraStatus(gPlayState, CAM_ID_MAIN, CAM_STAT_ACTIVE);
@@ -443,6 +454,7 @@ void Begin(const std::vector<Actor*>& foes, Music music) {
     }
     sStage = Stage::ZOOM;
     sTimer = 0;
+    Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_NOTHING);
     Sfx_PlaySfxCentered(NA_SE_SY_LOCK_ON);
     BattleMusic::Start(music);
 }
@@ -458,6 +470,34 @@ static void UpdateLunge() {
     }
 }
 
+static void StartDying(Fighter& fighter) {
+    if (fighter.dying) {
+        return;
+    }
+    fighter.dying = true;
+    fighter.dyingTimer = 0;
+    fighter.attacking = fighter.reacting = false;
+    PlayFoeSound(fighter, fighter.def->deathVoice);
+    AnimationHeader* death = (AnimationHeader*)fighter.def->deathAnim;
+    if (death != nullptr) {
+        Animation_Change(fighter.skelAnime, death, 1.0f, 0.0f, Animation_GetLastFrame(death), ANIMMODE_ONCE, -2.0f);
+    }
+}
+
+// The body goes up in smoke, as enemies do when they die
+static void FinishDying(Fighter& fighter) {
+    Vec3f zero = { 0.0f, 0.0f, 0.0f };
+    Vec3f accel = { 0.0f, 0.3f, 0.0f };
+    Vec3f pos = fighter.actor->world.pos;
+    pos.y += 15.0f;
+    EffectSsDeadDb_Spawn(gPlayState, &pos, &zero, &accel, 120, 0, 255, 255, 255, 255, 0, 0, 255, 1, 9, true);
+    SoundSource_PlaySfxAtFixedWorldPos(gPlayState, &pos, 20, NA_SE_EN_EXTINCT);
+    Graveyard::Bury(fighter.actor, fighter.home.pos.x, fighter.home.pos.y, fighter.home.pos.z);
+    fighter.alive = false;
+    fighter.dying = false;
+    Actor_Kill(fighter.actor);
+}
+
 static void UpdateHits() {
     for (Fighter& fighter : sFighters) {
         if (fighter.hitTimer < 0 || !fighter.alive) {
@@ -467,6 +507,10 @@ static void UpdateHits() {
             continue;
         }
         Actor_SetColorFilter(fighter.actor, 0x4000, 255, 0, 8);
+        if (!fighter.explodes) {
+            Audio_PlayActorSound2(fighter.actor,
+                                  fighter.def->armored ? NA_SE_IT_SWORD_STRIKE_HARD : NA_SE_IT_SWORD_STRIKE);
+        }
         if (fighter.explodes) {
             Vec3f zero = { 0.0f, 0.0f, 0.0f };
             Vec3f pos = fighter.actor->world.pos;
@@ -476,18 +520,24 @@ static void UpdateHits() {
             fighter.explodes = false;
         }
         if (fighter.dies) {
-            fighter.alive = false;
-            Actor_Kill(fighter.actor);
+            StartDying(fighter);
+        } else {
+            PlayFoeSound(fighter, fighter.def->hurtVoice);
+            AnimationHeader* hurt = (AnimationHeader*)fighter.def->hurtAnim;
+            if (hurt != nullptr && !fighter.attacking) {
+                Animation_Change(fighter.skelAnime, hurt, 1.0f, 0.0f, Animation_GetLastFrame(hurt), ANIMMODE_ONCE,
+                                 -2.0f);
+                fighter.reacting = true;
+            }
         }
     }
 }
 
-// A foe whose death blow has not landed yet when the fight ends
+// A foe whose death has not played out yet when the fight ends
 static void FlushHits() {
     for (Fighter& fighter : sFighters) {
         if (fighter.alive && fighter.dies) {
-            fighter.alive = false;
-            Actor_Kill(fighter.actor);
+            FinishDying(fighter);
         }
     }
 }
@@ -567,6 +617,7 @@ void Reset(bool restore) {
     sGlowFoe = -1;
     sPulledTo = -1;
     sActingModelGroup = -1;
+    Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_ALL);
     sStage = Stage::NONE;
 }
 
@@ -652,6 +703,16 @@ void OnEvent(Event event, int foe) {
             return;
     }
 
+    Player* player = GET_PLAYER(gPlayState);
+    if (event == Event::SWORD || event == Event::JUMP_SLASH || event == Event::SHIELD_STRIKE ||
+        event == Event::SHIELD_BASH) {
+        Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_SWING);
+    }
+    if (event == Event::SWORD || event == Event::PUNCH || event == Event::KICK || event == Event::HEADBUTT ||
+        event == Event::JUMP_SLASH || event == Event::SHIELD_BASH) {
+        Player_PlaySfx(&player->actor, event == Event::JUMP_SLASH ? NA_SE_VO_LI_SWORD_L : NA_SE_VO_LI_SWORD_N);
+    }
+
     bool lunges = event == Event::SWORD || event == Event::PUNCH || event == Event::SHIELD_STRIKE ||
                   event == Event::SHIELD_BASH || event == Event::KICK || event == Event::HEADBUTT ||
                   event == Event::JUMP_SLASH;
@@ -678,7 +739,12 @@ void UpdateDefend(int attacker, int timer, int impact) {
         if (timer >= impact - static_cast<int>(hitFrame / speed)) {
             Animation_Change(fighter.skelAnime, attack, speed, 0.0f, lastFrame, ANIMMODE_ONCE, -3.0f);
             fighter.attacking = true;
+            fighter.reacting = false;
+            PlayFoeSound(fighter, fighter.def->attackVoice);
         }
+    }
+    if (attacker >= 0 && attacker < (int)sFighters.size() && timer == impact) {
+        PlayFoeSound(sFighters[attacker], sFighters[attacker].def->attackSound);
     }
 }
 
@@ -792,6 +858,25 @@ static void SetDeathFlags(Actor* actor) {
     }
 }
 
+bool Settled() {
+    return std::none_of(sFighters.begin(), sFighters.end(), [](const Fighter& fighter) {
+        return fighter.alive && (fighter.dies || fighter.hitTimer >= 0);
+    });
+}
+
+void NewTurn() {
+    std::vector<Fighter*> living;
+    for (Fighter& fighter : sFighters) {
+        if (fighter.alive && !fighter.dies && fighter.def->tauntVoice != 0) {
+            living.push_back(&fighter);
+        }
+    }
+    if (!living.empty() && Rand_ZeroOne() < 0.4f) {
+        Fighter* taunter = living[(size_t)(Rand_ZeroOne() * living.size()) % living.size()];
+        PlayFoeSound(*taunter, taunter->def->tauntVoice);
+    }
+}
+
 void ReleasePull() {
     sPulledTo = -1;
 }
@@ -835,8 +920,13 @@ static void FreezeActors(void* actorRef, bool* result) {
         if (!fighter.alive || fighter.actor != actor) {
             continue;
         }
-        if (SkelAnime_Update(fighter.skelAnime) && fighter.attacking) {
-            fighter.attacking = false;
+        bool done = SkelAnime_Update(fighter.skelAnime);
+        if (fighter.dying) {
+            if ((done && fighter.def->deathAnim != nullptr) || ++fighter.dyingTimer > 45) {
+                FinishDying(fighter);
+            }
+        } else if (done && (fighter.attacking || fighter.reacting)) {
+            fighter.attacking = fighter.reacting = false;
             PlayIdle(fighter, -6.0f);
         }
     }
