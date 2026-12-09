@@ -29,6 +29,9 @@ void UpdateDefend(int attacker, int timer, int impact);
 void SetGuarding(bool guarding);
 // Lights up one part of a foe (a Part), or the whole foe with -1; foe -1 for none
 void SetGlow(int foe, int part);
+// Z-target reticles: yellow on the foe being picked, red on the party member a foe is going for.
+// -1 for none; party member 0 is Link
+void SetReticles(int foe, int partyMember);
 // Flashes the foe after delay frames, when the blow lands, and removes it if it died
 void HitFoe(int foe, bool killed, int delay, bool explosive = false);
 // No hits or deaths left to play out

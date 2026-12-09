@@ -29,6 +29,7 @@ extern PlayState* gPlayState;
 int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
 void EnDekubaba_DecideLunge(EnDekubaba* baba, PlayState* play);
+void func_8008A994(InterfaceContext* interfaceCtx);
 }
 
 namespace FearHunger::Arena {
@@ -103,6 +104,16 @@ static s32 sActingModelGroup = -1;
 static int sFlashTimer = 0;
 static Color_RGB8 sFlashColor = { 255, 255, 255 };
 static int sGlowPart = -1;
+
+struct Reticle {
+    int target = -1;
+    float radius = 500.0f;
+    u8 spin = 0;
+};
+static Reticle sFoeReticle;
+static Reticle sPartyReticle;
+
+static void UpdateReticle(Reticle& reticle);
 
 // A point on the arena floor, measured from Link towards the enemies and to the right of the screen
 static Vec3f ArenaPoint(float forward, float right, float up) {
@@ -583,6 +594,8 @@ void Update() {
     }
     PlaceLink();
     UpdateCamera();
+    UpdateReticle(sFoeReticle);
+    UpdateReticle(sPartyReticle);
 }
 
 bool IsActive() {
@@ -597,6 +610,7 @@ void Leave() {
     FlushHits();
     sGlowFoe = -1;
     sPulledTo = -1;
+    sFoeReticle = sPartyReticle = Reticle();
     sStage = Stage::FADE_OUT;
     sTimer = 0;
     BattleMusic::Stop();
@@ -760,6 +774,59 @@ void SetGuarding(bool guarding) {
 void SetGlow(int foe, int part) {
     sGlowFoe = foe;
     sGlowPart = part;
+}
+
+void SetReticles(int foe, int partyMember) {
+    for (Reticle* reticle : { &sFoeReticle, &sPartyReticle }) {
+        int target = reticle == &sFoeReticle ? foe : partyMember;
+        if (reticle->target != target) {
+            // A new target: the triangles fly in from the edges again, as when Z-targeting
+            reticle->target = target;
+            reticle->radius = 500.0f;
+            reticle->spin = 0;
+        }
+    }
+}
+
+// Same steps as the game's own lock-on: close in, then spin slowly once locked
+static void UpdateReticle(Reticle& reticle) {
+    if (reticle.target < 0) {
+        return;
+    }
+    if (reticle.spin == 0) {
+        float step = std::clamp((500.0f - reticle.radius) * 3.0f, 30.0f, 100.0f);
+        if (Math_StepToF(&reticle.radius, 80.0f, step)) {
+            reticle.spin = 1;
+        }
+    } else {
+        reticle.spin = (reticle.spin + 3) | 0x80;
+        reticle.radius = 120.0f;
+    }
+}
+
+static Actor* ReticleActor(const Reticle& reticle, bool party) {
+    if (reticle.target < 0 || sStage != Stage::FIGHT) {
+        return nullptr;
+    }
+    if (party) {
+        // Only Link for now; party members will go here
+        return reticle.target == 0 ? &GET_PLAYER(gPlayState)->actor : nullptr;
+    }
+    if (reticle.target >= (int)sFighters.size() || !sFighters[reticle.target].alive) {
+        return nullptr;
+    }
+    return sFighters[reticle.target].actor;
+}
+
+// The point the reticle closes in on, and how far above it the arrow floats
+static Vec3f ReticleCenter(const Reticle& reticle, bool party) {
+    if (party) {
+        return GET_PLAYER(gPlayState)->actor.focus.pos;
+    }
+    const Fighter& fighter = sFighters[reticle.target];
+    Vec3f center = fighter.actor->world.pos;
+    center.y += fighter.def->aimHeight;
+    return center;
 }
 
 // Limb display lists are asset paths; compare the names after the last slash
@@ -1082,6 +1149,64 @@ static void DrawTransition() {
     CLOSE_DISPS(gfxCtx);
 }
 
+// The game's Z-target look: four triangles closing in on the target, and the arrow floating above it
+static void DrawReticle(const Reticle& reticle, bool party, Color_RGB8 color) {
+    Actor* actor = ReticleActor(reticle, party);
+    if (actor == nullptr) {
+        return;
+    }
+    Vec3f center = ReticleCenter(reticle, party);
+    GraphicsContext* gfxCtx = gPlayState->state.gfxCtx;
+
+    FrameInterpolation_RecordOpenChild(&reticle, reticle.target);
+    OPEN_DISPS(gfxCtx);
+
+    POLY_XLU_DISP = Gfx_SetupDL(POLY_XLU_DISP, 0x7);
+    Matrix_Translate(center.x, center.y + (actor->targetArrowOffset * actor->scale.y) + 17.0f, center.z, MTXMODE_NEW);
+    Matrix_RotateY(static_cast<u16>(gPlayState->gameplayFrames * 3000) * static_cast<float>(M_PI / 0x8000),
+                   MTXMODE_APPLY);
+    Matrix_Scale(0.035f, 0.06f, 0.05f, MTXMODE_APPLY);
+    gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, color.r, color.g, color.b, 255);
+    gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(gfxCtx), G_MTX_MODELVIEW | G_MTX_LOAD);
+    gSPDisplayList(POLY_XLU_DISP++, (Gfx*)gZTargetArrowDL);
+
+    // The triangles are drawn flat on the screen, like the HUD
+    Vec3f projected;
+    f32 invW;
+    Actor_ProjectPos(gPlayState, &center, &projected, &invW);
+    float closeIn = (500.0f - reticle.radius) / 420.0f;
+    float x = std::clamp(160.0f * projected.x * invW * closeIn, -320.0f, 320.0f);
+    float y = std::clamp(120.0f * projected.y * invW * closeIn, -240.0f, 240.0f);
+    float stretch = reticle.radius <= 120.0f ? 0.15f : (reticle.radius - 120.0f) * 0.001f + 0.15f;
+
+    OVERLAY_DISP = Gfx_SetupDL(OVERLAY_DISP, 0x39);
+    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, color.r, color.g, color.b, 255);
+    Matrix_Translate(x, y, 0.0f, MTXMODE_NEW);
+    Matrix_Scale(stretch, 0.15f, 1.0f, MTXMODE_APPLY);
+    Matrix_RotateZ((reticle.spin & 0x7F) * static_cast<float>(M_PI / 64), MTXMODE_APPLY);
+    for (int i = 0; i < 4; i++) {
+        Matrix_RotateZ(static_cast<float>(M_PI / 2), MTXMODE_APPLY);
+        Matrix_Push();
+        Matrix_Translate(reticle.radius, reticle.radius, 0.0f, MTXMODE_APPLY);
+        gSPMatrix(OVERLAY_DISP++, MATRIX_NEWMTX(gfxCtx), G_MTX_MODELVIEW | G_MTX_LOAD);
+        gSPDisplayList(OVERLAY_DISP++, (Gfx*)gZTargetLockOnTriangleDL);
+        Matrix_Pop();
+    }
+
+    CLOSE_DISPS(gfxCtx);
+    FrameInterpolation_RecordCloseChild();
+}
+
+static void DrawReticles() {
+    if (ReticleActor(sFoeReticle, false) == nullptr && ReticleActor(sPartyReticle, true) == nullptr) {
+        return;
+    }
+    // The HUD's flat projection; the HUD sets it again before drawing itself
+    func_8008A994(&gPlayState->interfaceCtx);
+    DrawReticle(sFoeReticle, false, { 255, 255, 0 });
+    DrawReticle(sPartyReticle, true, { 255, 0, 0 });
+}
+
 static void RegisterArena() {
     COND_HOOK(ShouldActorUpdate, true, FreezeActors);
     COND_VB_SHOULD(VB_DRAW_SKELETON_LIMB, true, {
@@ -1097,6 +1222,7 @@ static void RegisterArena() {
     COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawDarkness);
     COND_HOOK(OnPlayDrawBegin, true, DarkenScene);
     COND_HOOK(OnPlayDrawEnd, true, DrawTransition);
+    COND_HOOK(OnPlayDrawEnd, true, DrawReticles);
 }
 
 static RegisterShipInitFunc initFunc(RegisterArena);

@@ -71,6 +71,7 @@ static void RegisterVanillaEnemies() {
     EnemyDef def;
 
     def = { ACTOR_EN_TEST, ANY_PARAMS, { "Stalfos", 100, 12, 30 }, Music::NORMAL, offsetof(EnTest, skelAnime) };
+    def.aimHeight = 45.0f;
     def.idleAnim = gStalfosMiddleGuardAnim;
     def.attackAnim = gStalfosDownSlashAnim;
     def.hitFrame = 8.0f;
@@ -90,6 +91,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_WF, ANY_PARAMS, { "Wolfos", 70, 10, 20 }, Music::NORMAL, offsetof(EnWf, skelAnime) };
+    def.aimHeight = 25.0f;
     def.idleAnim = gWolfosWaitingAnim;
     def.attackAnim = gWolfosSlashingAnim;
     def.hitFrame = 10.0f;
@@ -135,6 +137,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20, true }, Music::NORMAL, offsetof(EnMb, skelAnime) };
+    def.aimHeight = 80.0f;
     def.idleAnim = gEnMbSpearStandStillAnim;
     def.attackAnim = gEnMbSpearChargeAnim;
     def.hurtAnim = gEnMbSpearDamagedFromFrontAnim;
@@ -160,6 +163,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_RD, ANY_PARAMS, { "ReDead", 90, 14, 10 }, Music::NORMAL, offsetof(EnRd, skelAnime) };
+    def.aimHeight = 50.0f;
     def.idleAnim = gGibdoRedeadIdleAnim;
     def.attackAnim = gGibdoRedeadGrabStartAnim;
     def.hurtAnim = gGibdoRedeadDamageAnim;
@@ -178,6 +182,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50, true }, Music::BOSS, offsetof(EnIk, skelAnime) };
+    def.aimHeight = 65.0f;
     def.idleAnim = object_ik_Anim_00DD50;
     def.idleSpeed = 0.0f;
     def.attackAnim = gIronKnuckleVerticalAttackAnim;
@@ -197,6 +202,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_DEKUBABA, ANY_PARAMS, { "Deku Baba", 40, 8, 10 }, Music::NORMAL, offsetof(EnDekubaba, skelAnime) };
+    def.aimHeight = 5.0f;
     def.idleAnim = gDekuBabaFastChompAnim;
     def.attackAnim = gDekuBabaPauseChompAnim;
     def.attackVoice = NA_SE_EN_DEKU_JR_ATTACK;
@@ -208,6 +214,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10 }, Music::NORMAL, offsetof(EnTite, skelAnime) };
+    def.aimHeight = 20.0f;
     def.idleAnim = object_tite_Anim_0012E4;
     def.attackAnim = object_tite_Anim_00083C;
     def.attackVoice = NA_SE_EN_STAL_JUMP;
@@ -216,6 +223,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_FIREFLY, ANY_PARAMS, { "Keese", 20, 4, 0 }, Music::NORMAL, offsetof(EnFirefly, skelAnime) };
+    def.aimHeight = 10.0f;
     def.idleAnim = gKeeseFlyAnim;
     def.attackAnim = gKeeseFlyAnim;
     def.attackVoice = NA_SE_EN_FFLY_ATTACK;
@@ -225,6 +233,7 @@ static void RegisterVanillaEnemies() {
     RegisterEnemy(def);
 
     def = { ACTOR_EN_OKUTA, 0, { "Octorok", 40, 8, 0 }, Music::NORMAL, offsetof(EnOkuta, skelAnime) };
+    def.aimHeight = 20.0f;
     def.idleAnim = gOctorokFloatAnim;
     def.attackAnim = gOctorokShootAnim;
     def.hitFrame = 6.0f;

@@ -56,6 +56,8 @@ struct EnemyDef {
     bool armored = false;
     // How far off the ground it fights, for flyers
     float height = 0.0f;
+    // Where the lock-on reticle sits, above where the actor is placed
+    float aimHeight = 40.0f;
     // Some enemies wait small or hidden; zero keeps the actor's own scale
     float scale = 0.0f;
     bool (*canFight)(Actor* actor) = nullptr;

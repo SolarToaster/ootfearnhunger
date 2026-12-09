@@ -390,6 +390,7 @@ static void RunBattle(Player* player) {
     if (phase == Phase::MENU) {
         Arena::ReleasePull();
     }
+    Arena::SetReticles(sBattle->SelectedFoe(), phase == Phase::DEFEND ? 0 : -1);
     if (phase == Phase::TARGET) {
         Arena::SetGlow(sBattle->SelectedFoe(), sBattle->Cursor());
     } else {
