@@ -176,7 +176,7 @@ static void DrawParty(const Body& body) {
 
     TextAt(At(24, 255), sGreen, LinkStatus());
     for (int i = 0; i < LIMB_COUNT; i++) {
-        ImVec2 pos = At(44 + (i % 2) * 190, 300 + (i / 2) * 40);
+        ImVec2 pos = At(44.0f + (i % 2) * 190.0f, 300.0f + (i / 2) * 40.0f);
         if (body.Has(i)) {
             TextAt(pos, body.hp[i] < 50 ? sGold : sWhite, std::string(names[i]) + " " + std::to_string(body.hp[i]));
         } else {
