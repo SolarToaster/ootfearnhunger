@@ -70,7 +70,9 @@ SkelAnime* SkelAnimeOf(Actor* actor, const EnemyDef& def) {
 static void RegisterVanillaEnemies() {
     EnemyDef def;
 
-    def = { ACTOR_EN_TEST, ANY_PARAMS, { "Stalfos", 100, 12, 30 }, Music::NORMAL, offsetof(EnTest, skelAnime) };
+    def = {
+        ACTOR_EN_TEST, ANY_PARAMS, { "Stalfos", 100, 12, 30, false, 9 }, Music::NORMAL, offsetof(EnTest, skelAnime)
+    };
     def.aimHeight = 45.0f;
     def.idleAnim = gStalfosMiddleGuardAnim;
     def.attackAnim = gStalfosDownSlashAnim;
@@ -90,7 +92,7 @@ static void RegisterVanillaEnemies() {
                    STALFOS_LIMB_THIGH_R, STALFOS_LIMB_LOWERLEG_R, STALFOS_LIMB_ANKLE_R, STALFOS_LIMB_FOOT_R } };
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_WF, ANY_PARAMS, { "Wolfos", 70, 10, 20 }, Music::NORMAL, offsetof(EnWf, skelAnime) };
+    def = { ACTOR_EN_WF, ANY_PARAMS, { "Wolfos", 70, 10, 20, false, 14 }, Music::NORMAL, offsetof(EnWf, skelAnime) };
     def.aimHeight = 25.0f;
     def.idleAnim = gWolfosWaitingAnim;
     def.attackAnim = gWolfosSlashingAnim;
@@ -110,7 +112,7 @@ static void RegisterVanillaEnemies() {
                    WOLFOS_LIMB_BACK_RIGHT_PASTERN, WOLFOS_LIMB_BACK_RIGHT_PAW } };
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_ZF, ANY_PARAMS, { "Lizalfos", 70, 10, 25 }, Music::NORMAL, offsetof(EnZf, skelAnime) };
+    def = { ACTOR_EN_ZF, ANY_PARAMS, { "Lizalfos", 70, 10, 25, false, 12 }, Music::NORMAL, offsetof(EnZf, skelAnime) };
     def.idleAnim = gZfCryingAnim;
     def.attackAnim = gZfSlashAnim;
     def.hitFrame = 10.0f;
@@ -127,16 +129,16 @@ static void RegisterVanillaEnemies() {
                    ENZF_LIMB_LEFT_SHIN, ENZF_LIMB_LEFT_FOOT } };
     RegisterEnemy(def);
     def.params = ENZF_TYPE_DINOLFOS;
-    def.stats = { "Dinolfos", 110, 16, 30 };
+    def.stats = { "Dinolfos", 110, 16, 30, false, 11 };
     RegisterEnemy(def);
-    def.stats = { "Lizalfos", 110, 12, 30 };
+    def.stats = { "Lizalfos", 110, 12, 30, false, 12 };
     def.music = Music::BOSS;
     def.params = ENZF_TYPE_LIZALFOS_MINIBOSS_A;
     RegisterEnemy(def);
     def.params = ENZF_TYPE_LIZALFOS_MINIBOSS_B;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20, true }, Music::NORMAL, offsetof(EnMb, skelAnime) };
+    def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20, true, 7 }, Music::NORMAL, offsetof(EnMb, skelAnime) };
     def.aimHeight = 80.0f;
     def.idleAnim = gEnMbSpearStandStillAnim;
     def.attackAnim = gEnMbSpearChargeAnim;
@@ -152,7 +154,7 @@ static void RegisterVanillaEnemies() {
     def.legs = { { 20, 21, 22, 23, 24, 25, 26, 27, 28 } };
     RegisterEnemy(def);
     def.params = 0;
-    def.stats = { "Club Moblin", 140, 20, 40, true };
+    def.stats = { "Club Moblin", 140, 20, 40, true, 6, Counter::DODGE_ONLY };
     def.idleAnim = gEnMbClubStandStillClubDownAnim;
     def.attackAnim = gEnMbClubStrikeDownAnim;
     def.hitFrame = 6.0f;
@@ -162,7 +164,11 @@ static void RegisterVanillaEnemies() {
     def.music = Music::BOSS;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_RD, ANY_PARAMS, { "ReDead", 90, 14, 10 }, Music::NORMAL, offsetof(EnRd, skelAnime) };
+    def = { ACTOR_EN_RD,
+            ANY_PARAMS,
+            { "ReDead", 90, 14, 10, false, 5, Counter::DODGE_ONLY },
+            Music::NORMAL,
+            offsetof(EnRd, skelAnime) };
     def.aimHeight = 50.0f;
     def.idleAnim = gGibdoRedeadIdleAnim;
     def.attackAnim = gGibdoRedeadGrabStartAnim;
@@ -181,7 +187,11 @@ static void RegisterVanillaEnemies() {
                    gGibdoRightShinDL, gGibdoRightFootDL } };
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50, true }, Music::BOSS, offsetof(EnIk, skelAnime) };
+    def = { ACTOR_EN_IK,
+            ANY_PARAMS,
+            { "Iron Knuckle", 160, 24, 50, true, 4, Counter::DODGE_ONLY },
+            Music::BOSS,
+            offsetof(EnIk, skelAnime) };
     def.aimHeight = 65.0f;
     def.idleAnim = object_ik_Anim_00DD50;
     def.idleSpeed = 0.0f;
@@ -201,7 +211,11 @@ static void RegisterVanillaEnemies() {
     def.canFight = [](Actor* actor) { return (actor->params & 0xFF) != 0; };
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_DEKUBABA, ANY_PARAMS, { "Deku Baba", 40, 8, 10 }, Music::NORMAL, offsetof(EnDekubaba, skelAnime) };
+    def = { ACTOR_EN_DEKUBABA,
+            ANY_PARAMS,
+            { "Deku Baba", 40, 8, 10, false, 10 },
+            Music::NORMAL,
+            offsetof(EnDekubaba, skelAnime) };
     def.aimHeight = 5.0f;
     def.idleAnim = gDekuBabaFastChompAnim;
     def.attackAnim = gDekuBabaPauseChompAnim;
@@ -213,7 +227,9 @@ static void RegisterVanillaEnemies() {
     def.weapon = def.head;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10 }, Music::NORMAL, offsetof(EnTite, skelAnime) };
+    def = {
+        ACTOR_EN_TITE, ANY_PARAMS, { "Tektite", 40, 8, 10, false, 12 }, Music::NORMAL, offsetof(EnTite, skelAnime)
+    };
     def.aimHeight = 20.0f;
     def.idleAnim = object_tite_Anim_0012E4;
     def.attackAnim = object_tite_Anim_00083C;
@@ -222,7 +238,9 @@ static void RegisterVanillaEnemies() {
     def.deathVoice = NA_SE_EN_TEKU_DEAD;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_FIREFLY, ANY_PARAMS, { "Keese", 20, 4, 0 }, Music::NORMAL, offsetof(EnFirefly, skelAnime) };
+    def = {
+        ACTOR_EN_FIREFLY, ANY_PARAMS, { "Keese", 20, 4, 0, false, 15 }, Music::NORMAL, offsetof(EnFirefly, skelAnime)
+    };
     def.aimHeight = 10.0f;
     def.idleAnim = gKeeseFlyAnim;
     def.attackAnim = gKeeseFlyAnim;
@@ -232,7 +250,7 @@ static void RegisterVanillaEnemies() {
     def.height = 45.0f;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_OKUTA, 0, { "Octorok", 40, 8, 0 }, Music::NORMAL, offsetof(EnOkuta, skelAnime) };
+    def = { ACTOR_EN_OKUTA, 0, { "Octorok", 40, 8, 0, false, 8 }, Music::NORMAL, offsetof(EnOkuta, skelAnime) };
     def.aimHeight = 20.0f;
     def.idleAnim = gOctorokFloatAnim;
     def.attackAnim = gOctorokShootAnim;

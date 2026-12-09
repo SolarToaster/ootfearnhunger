@@ -61,6 +61,8 @@ struct EnemyDef {
     // Some enemies wait small or hidden; zero keeps the actor's own scale
     float scale = 0.0f;
     bool (*canFight)(Actor* actor) = nullptr;
+    // Bosses only: whether the intro cutscene has played. The fight then starts as soon as Link can move
+    bool (*introOver)(Actor* actor) = nullptr;
     // Head, weapon arm and legs, for the glow when aiming. The body is every other limb.
     // A part left empty lights up the whole enemy
     PartLimbs head;

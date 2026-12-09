@@ -59,6 +59,9 @@ struct Fighter {
     bool dying = false;
     int dyingTimer = 0;
     bool reacting = false;
+    // Held mid-swing before the blow, flashing
+    bool frozen = false;
+    Color_RGB8 flash = {};
 
     // Put back if the actor survives
     PosRot home;
@@ -251,11 +254,11 @@ static void PlayStance(float morph) {
     sLinkActing = false;
 }
 
-static void PlayLinkOnce(const char* name, s32 modelGroup = -1) {
+static void PlayLinkOnce(const char* name, s32 modelGroup = -1, float speed = 1.0f) {
     sActingModelGroup = modelGroup;
     Player* player = GET_PLAYER(gPlayState);
     LinkAnimationHeader* anim = LinkAnim(name);
-    LinkAnimation_Change(gPlayState, &player->skelAnime, anim, 1.0f, 0.0f, Animation_GetLastFrame(anim), ANIMMODE_ONCE,
+    LinkAnimation_Change(gPlayState, &player->skelAnime, anim, speed, 0.0f, Animation_GetLastFrame(anim), ANIMMODE_ONCE,
                          -3.0f);
     sLinkActing = true;
 }
@@ -328,6 +331,10 @@ static void EnterArena() {
     int count = static_cast<int>(sFighters.size());
 
     sLinkPos = player->actor.world.pos;
+    // A fight started by a jump attack is fought on the ground below
+    if (player->actor.floorHeight > BGCHECK_Y_MIN && sLinkPos.y - player->actor.floorHeight < 300.0f) {
+        sLinkPos.y = player->actor.floorHeight;
+    }
     sYaw = Math_Vec3f_Yaw(&sLinkPos, &sFighters[0].actor->world.pos);
     sInArena = true;
     sLungeFoe = -1;
@@ -640,7 +647,22 @@ static void Flash(u8 r, u8 g, u8 b) {
     sFlashTimer = 12;
 }
 
-void OnEvent(Event event, int foe) {
+// Link holds his sword in his left hand, so the game's "right" slash animation swings to his left
+static const char* FlurryAnim(Event event) {
+    bool twoHanded = sStanceModelGroup == PLAYER_MODELGROUP_BGS;
+    switch (event) {
+        case Event::FLURRY_RIGHT:
+            return twoHanded ? gPlayerAnim_link_fighter_LLside_kiru : gPlayerAnim_link_fighter_Lside_kiru;
+        case Event::FLURRY_LEFT:
+            return twoHanded ? gPlayerAnim_link_fighter_LRside_kiru : gPlayerAnim_link_fighter_Rside_kiru;
+        case Event::FLURRY_STAB:
+            return twoHanded ? gPlayerAnim_link_fighter_Lpierce_kiru : gPlayerAnim_link_fighter_pierce_kiru;
+        default:
+            return twoHanded ? gPlayerAnim_link_fighter_Lnormal_kiru : gPlayerAnim_link_fighter_normal_kiru;
+    }
+}
+
+void OnEvent(Event event, int foe, float speed) {
     if (!sInArena) {
         return;
     }
@@ -649,6 +671,19 @@ void OnEvent(Event event, int foe) {
         case Event::SWORD:
         case Event::PUNCH:
             PlayLinkOnce(gPlayerAnim_link_fighter_normal_kiru);
+            break;
+        case Event::FLURRY_RIGHT:
+        case Event::FLURRY_OVERHEAD:
+        case Event::FLURRY_LEFT:
+        case Event::FLURRY_STAB:
+            PlayLinkOnce(FlurryAnim(event), -1, speed);
+            break;
+        case Event::RALLY_RETURN:
+            PlayLinkOnce(gPlayerAnim_link_fighter_Lside_kiru, -1, 1.5f);
+            Flash(200, 220, 255);
+            break;
+        case Event::GROUNDED:
+            Flash(255, 255, 255);
             break;
         case Event::BOW:
             PlayLinkOnce(gPlayerAnim_link_bow_bow_shoot_next, PLAYER_MODELGROUP_BOW_SLINGSHOT);
@@ -718,39 +753,56 @@ void OnEvent(Event event, int foe) {
     }
 
     Player* player = GET_PLAYER(gPlayState);
+    bool flurry = event >= Event::FLURRY_RIGHT && event <= Event::FLURRY_STAB;
     if (event == Event::SWORD || event == Event::JUMP_SLASH || event == Event::SHIELD_STRIKE ||
-        event == Event::SHIELD_BASH) {
+        event == Event::SHIELD_BASH || event == Event::RALLY_RETURN || flurry) {
         Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_SWING);
     }
     if (event == Event::SWORD || event == Event::PUNCH || event == Event::KICK || event == Event::HEADBUTT ||
-        event == Event::JUMP_SLASH || event == Event::SHIELD_BASH) {
+        event == Event::JUMP_SLASH || event == Event::SHIELD_BASH || event == Event::RALLY_RETURN || flurry) {
         Player_PlaySfx(&player->actor, event == Event::JUMP_SLASH ? NA_SE_VO_LI_SWORD_L : NA_SE_VO_LI_SWORD_N);
     }
 
     bool lunges = event == Event::SWORD || event == Event::PUNCH || event == Event::SHIELD_STRIKE ||
                   event == Event::SHIELD_BASH || event == Event::KICK || event == Event::HEADBUTT ||
-                  event == Event::JUMP_SLASH;
+                  event == Event::JUMP_SLASH || flurry;
     if (lunges && foe >= 0) {
         sLungeFoe = foe;
         sLungeTimer = 0;
     }
 }
 
-void UpdateDefend(int attacker, int timer, int impact) {
+static Color_RGB8 CounterColor(Counter counter) {
+    switch (counter) {
+        case Counter::PARRY_ONLY:
+            return { 255, 210, 40 };
+        case Counter::DODGE_ONLY:
+            return { 60, 140, 255 };
+        default:
+            return { 255, 255, 255 };
+    }
+}
+
+void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int impact, Counter counter) {
+    int frozenFrames = freezeEnd - freezeStart;
+
     for (int i = 0; i < static_cast<int>(sFighters.size()); i++) {
         Fighter& fighter = sFighters[i];
         fighter.stepTarget = i == attacker ? 1.0f : 0.0f;
+        fighter.frozen = i == attacker && timer >= freezeStart && timer < freezeEnd;
+        fighter.flash = CounterColor(counter);
 
         AnimationHeader* attack = (AnimationHeader*)fighter.def->attackAnim;
         if (i != attacker || fighter.attacking || attack == nullptr || !sInArena || !fighter.alive) {
             continue;
         }
 
-        // Start the swing so that the blow lands on the impact frame
+        // Start the swing so that, counting the pause, the blow lands on the impact frame
         float lastFrame = Animation_GetLastFrame(attack);
         float hitFrame = fighter.def->hitFrame < 0.0f ? lastFrame : fighter.def->hitFrame;
-        float speed = hitFrame > impact ? hitFrame / impact : 1.0f;
-        if (timer >= impact - static_cast<int>(hitFrame / speed)) {
+        float playing = static_cast<float>(std::max(1, impact - frozenFrames));
+        float speed = hitFrame > playing ? hitFrame / playing : 1.0f;
+        if (timer >= freezeStart + (impact - freezeEnd) - static_cast<int>(hitFrame / speed)) {
             Animation_Change(fighter.skelAnime, attack, speed, 0.0f, lastFrame, ANIMMODE_ONCE, -3.0f);
             fighter.attacking = true;
             fighter.reacting = false;
@@ -862,9 +914,27 @@ static bool ShouldGlow(const EnemyDef& def, int limb, Gfx* dList) {
     return part.Empty() || InPart(part, limb, dList);
 }
 
-// Draws the limb lit up when it belongs to the part being aimed at
+static bool DrawTinted(Gfx** disp, Gfx* dList, Color_RGB8 color, int strength) {
+    Gfx* gfx = *disp;
+    gDPSetGrayscaleColor(gfx++, color.r, color.g, color.b, strength);
+    gSPGrayscale(gfx++, true);
+    gSPDisplayList(gfx++, dList);
+    gSPGrayscale(gfx++, false);
+    *disp = gfx;
+    return true;
+}
+
+// Draws the limb lit up when it belongs to the part being aimed at, or the whole of a swing held before the blow
 static bool DrawGlowingLimb(Gfx** disp, Gfx* dList, int limb, Vec3s* jointTable) {
-    if (!sInArena || sGlowFoe < 0 || sGlowFoe >= (int)sFighters.size()) {
+    if (!sInArena) {
+        return false;
+    }
+    for (const Fighter& fighter : sFighters) {
+        if (fighter.frozen && fighter.alive && fighter.skelAnime->jointTable == jointTable) {
+            return DrawTinted(disp, dList, fighter.flash, 255);
+        }
+    }
+    if (sGlowFoe < 0 || sGlowFoe >= (int)sFighters.size()) {
         return false;
     }
     const Fighter& fighter = sFighters[sGlowFoe];
@@ -873,13 +943,7 @@ static bool DrawGlowingLimb(Gfx** disp, Gfx* dList, int limb, Vec3s* jointTable)
     }
 
     int pulse = 150 + (int)(80.0f * sinf(gPlayState->gameplayFrames * 0.25f));
-    Gfx* gfx = *disp;
-    gDPSetGrayscaleColor(gfx++, 255, 225, 120, pulse);
-    gSPGrayscale(gfx++, true);
-    gSPDisplayList(gfx++, dList);
-    gSPGrayscale(gfx++, false);
-    *disp = gfx;
-    return true;
+    return DrawTinted(disp, dList, { 255, 225, 120 }, pulse);
 }
 
 static bool OtherMinibossLizalfos(Actor* actor) {
@@ -984,7 +1048,7 @@ static void FreezeActors(void* actorRef, bool* result) {
         return;
     }
     for (Fighter& fighter : sFighters) {
-        if (!fighter.alive || fighter.actor != actor) {
+        if (!fighter.alive || fighter.actor != actor || fighter.frozen) {
             continue;
         }
         bool done = SkelAnime_Update(fighter.skelAnime);

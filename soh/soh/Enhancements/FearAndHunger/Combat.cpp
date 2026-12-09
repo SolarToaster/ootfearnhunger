@@ -32,8 +32,6 @@ static std::unique_ptr<Battle> sBattle;
 static bool sEnabled = true;
 static int sCooldown = 0;
 static int sStickHeld = 0;
-static Actor* sAmbusher = nullptr;
-static int sAmbushTimer = 0;
 static int sHitDelay = 0;
 
 const Battle* GetBattle() {
@@ -108,14 +106,18 @@ static void EndBattle(int cooldown) {
     sCooldown = cooldown;
 }
 
-static bool CanStartBattle(Player* player) {
-    const u32 busy = PLAYER_STATE1_DEAD | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_IN_WATER |
-                     PLAYER_STATE1_CLIMBING_LADDER | PLAYER_STATE1_HANGING_OFF_LEDGE | PLAYER_STATE1_JUMPING |
-                     PLAYER_STATE1_FREEFALL;
+// A hit can start a fight in mid-air, as with a jump attack; it is then fought on the ground below
+static bool CanStartBattle(Player* player, bool fromHit) {
+    u32 busy = PLAYER_STATE1_DEAD | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_IN_WATER | PLAYER_STATE1_CLIMBING_LADDER |
+               PLAYER_STATE1_HANGING_OFF_LEDGE;
+    if (!fromHit) {
+        busy |= PLAYER_STATE1_JUMPING | PLAYER_STATE1_FREEFALL;
+    }
 
-    return sEnabled && gSaveContext.health > 0 && GameInteractor::IsPlayerInControl() &&
-           !GameInteractor::IsGameplayPaused() && gPlayState->transitionTrigger == TRANS_TRIGGER_OFF &&
-           !(player->stateFlags1 & busy) && (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND);
+    return sEnabled && sBattle == nullptr && !Arena::IsActive() && sCooldown == 0 && LINK_IS_ADULT &&
+           gSaveContext.health > 0 && GameInteractor::IsPlayerInControl() && !GameInteractor::IsGameplayPaused() &&
+           gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && !(player->stateFlags1 & busy) &&
+           (fromHit || (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND));
 }
 
 static int StickDirection(const ::Input* pad) {
@@ -237,7 +239,7 @@ static void SpendAmmo(const Loadout& before) {
     }
 }
 
-static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
+static void StartBattle(Player* player, std::vector<Actor*> foes, Opening opening) {
     for (Actor* actor : EnemiesNear(player)) {
         if (foes.size() < MAX_FOES && std::find(foes.begin(), foes.end(), actor) == foes.end() &&
             (actor->flags & ACTOR_FLAG_ATTENTION_ENABLED) && CanFight(player, actor, 400.0f, 150.0f)) {
@@ -257,7 +259,7 @@ static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
 
     sLoadout = BuildLoadout();
     sBattle = std::make_unique<Battle>(
-        sBody, sLoadout, stats, [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; }, ambush);
+        sBody, sLoadout, stats, [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; }, opening);
     // Still holding forward from running must not move the cursor
     sStickHeld = StickDirection(&gPlayState->state.input[0]);
     player->linearVelocity = 0.0f;
@@ -265,20 +267,13 @@ static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
     Arena::Begin(foes, music);
 }
 
-// One enemy close by starts the fight, and others in sight of it join
-static void LookForEnemy(Player* player) {
-    if (sAmbusher != nullptr) {
-        Actor* ambusher = sAmbusher;
-        sAmbusher = nullptr;
-        if (CanFight(player, ambusher, 2000.0f, 400.0f)) {
-            StartBattle(player, { ambusher }, true);
-            return;
-        }
-    }
-
-    for (Actor* actor : EnemiesNear(player)) {
-        if (CanFight(player, actor, 200.0f, 120.0f)) {
-            StartBattle(player, { actor }, false);
+// A boss fight starts as soon as its intro is over
+static void LookForBoss(Player* player) {
+    for (Actor* actor = gPlayState->actorCtx.actorLists[ACTORCAT_BOSS].head; actor != nullptr; actor = actor->next) {
+        const EnemyDef* def = FindEnemy(actor);
+        if (def != nullptr && def->introOver != nullptr && def->introOver(actor) &&
+            CanFight(player, actor, 100000.0f, 100000.0f)) {
+            StartBattle(player, { actor }, Opening::BY_SPEED);
             return;
         }
     }
@@ -298,19 +293,81 @@ static Actor* NearestOctorok(Actor* near) {
     return nearest;
 }
 
-// A seed that hits Link drags him into a fight with the Octorok that spat it, which strikes first
-static void WatchForSeeds(void* actorRef, bool* result) {
+// The enemy behind a hit: the actor itself, the Octorok behind a seed, or whatever spawned a projectile
+static Actor* FoeBehind(Actor* actor) {
+    if (actor == nullptr) {
+        return nullptr;
+    }
+    if (FindEnemy(actor) != nullptr) {
+        return actor;
+    }
+    if (actor->id == ACTOR_EN_OKUTA && actor->params == 0x10) {
+        return NearestOctorok(actor);
+    }
+    return actor->parent != nullptr && FindEnemy(actor->parent) != nullptr ? actor->parent : nullptr;
+}
+
+static Actor* NearestFoe(Player* player, float range) {
+    Actor* nearest = nullptr;
+    for (Actor* actor : EnemiesNear(player)) {
+        float distance = Actor_WorldDistXZToActor(&player->actor, actor);
+        if (CanFight(player, actor, range, 150.0f) && distance < range) {
+            nearest = actor;
+            range = distance;
+        }
+    }
+    return nearest;
+}
+
+// Fights start only on contact. The side that lands a hit first takes the first turn, and the hit
+// itself does no damage
+static void WatchForHits(void* actorRef, bool* result) {
     Actor* actor = static_cast<Actor*>(actorRef);
-    if (actor->id != ACTOR_EN_OKUTA || actor->params != 0x10 || sBattle != nullptr || !LINK_IS_ADULT) {
+    Player* player = GET_PLAYER(gPlayState);
+
+    if (actor == &player->actor) {
+        Actor* foe = nullptr;
+        Opening opening = Opening::LINK_FIRST;
+        // Link's sword landing counts before bumping into the enemy it hit
+        for (ColliderQuad& quad : player->meleeWeaponQuads) {
+            if (foe == nullptr && (quad.base.atFlags & AT_HIT) && !(quad.base.atFlags & AT_BOUNCED)) {
+                foe = FoeBehind(quad.base.at);
+            }
+        }
+        if (foe == nullptr) {
+            opening = Opening::ENEMIES_FIRST;
+        }
+        if (foe == nullptr && (player->cylinder.base.acFlags & AC_HIT)) {
+            foe = FoeBehind(player->cylinder.base.ac);
+        }
+        if (foe == nullptr && player->knockbackType != PLAYER_KNOCKBACK_NONE) {
+            foe = NearestFoe(player, 200.0f);
+        }
+        if (foe == nullptr && (player->cylinder.base.ocFlags1 & OC1_HIT)) {
+            foe = FoeBehind(player->cylinder.base.oc);
+            opening = Opening::BY_SPEED;
+        }
+        if (foe == nullptr || !CanFight(player, foe, 2000.0f, 400.0f) || !CanStartBattle(player, true)) {
+            return;
+        }
+        if (opening == Opening::ENEMIES_FIRST) {
+            player->cylinder.base.acFlags &= ~AC_HIT;
+            player->actor.colChkInfo.damage = 0;
+            player->knockbackType = PLAYER_KNOCKBACK_NONE;
+            player->knockbackDamage = 0;
+        }
+        StartBattle(player, { foe }, opening);
         return;
     }
 
-    Player* player = GET_PLAYER(gPlayState);
-    ColliderCylinder& collider = ((EnOkuta*)actor)->collider;
-    if ((collider.base.atFlags & AT_HIT) && !(collider.base.atFlags & AT_BOUNCED) &&
-        collider.base.at == &player->actor) {
-        sAmbusher = NearestOctorok(actor);
-        sAmbushTimer = 90;
+    bool struck = actor->colChkInfo.damage > 0 || actor->colChkInfo.damageEffect != 0;
+    if (struck && FindEnemy(actor) != nullptr && CanFight(player, actor, 2000.0f, 400.0f) &&
+        CanStartBattle(player, true)) {
+        actor->colChkInfo.damage = 0;
+        actor->colChkInfo.damageEffect = 0;
+        StartBattle(player, { actor }, Opening::LINK_FIRST);
+        // It doesn't get to react to the hit
+        *result = false;
     }
 }
 
@@ -324,6 +381,9 @@ static Input ReadInput(const ::Input* pad) {
     input.down = CHECK_BTN_ALL(pad->press.button, BTN_DDOWN) || (stickMoved && stick < 0);
     input.a = CHECK_BTN_ALL(pad->press.button, BTN_A);
     input.b = CHECK_BTN_ALL(pad->press.button, BTN_B);
+    input.holdUp = CHECK_BTN_ALL(pad->cur.button, BTN_DUP) || pad->rel.stick_y > 40;
+    input.holdLeft = CHECK_BTN_ALL(pad->cur.button, BTN_DLEFT) || pad->rel.stick_x < -40;
+    input.holdRight = CHECK_BTN_ALL(pad->cur.button, BTN_DRIGHT) || pad->rel.stick_x > 40;
     return input;
 }
 
@@ -339,6 +399,11 @@ static int HitDelay(Event event) {
             return 10;
         case Event::BOW:
             return 8;
+        case Event::FLURRY_RIGHT:
+        case Event::FLURRY_OVERHEAD:
+        case Event::FLURRY_LEFT:
+        case Event::FLURRY_STAB:
+            return 4;
         case Event::BOMB:
         case Event::BOMBCHU:
         case Event::DINS_FIRE:
@@ -368,7 +433,9 @@ static void RunBattle(Player* player) {
     SpendAmmo(ammoBefore);
     bool explosive = false;
     if (result.event != Event::NONE) {
-        Arena::OnEvent(result.event, result.foe);
+        // Each swing of a Flurry comes faster
+        float speed = 1.0f + 0.15f * static_cast<float>(std::min(sBattle->FlurryHits(), 10));
+        Arena::OnEvent(result.event, result.foe, speed);
         sHitDelay = HitDelay(result.event);
         explosive = result.event == Event::BOMB || result.event == Event::BOMBCHU || result.event == Event::DINS_FIRE;
     }
@@ -382,15 +449,16 @@ static void RunBattle(Player* player) {
 
     Phase phase = sBattle->GetPhase();
     if (phase == Phase::DEFEND) {
-        Arena::UpdateDefend(sBattle->Attacker(), sBattle->Timer(), sBattle->Impact());
+        Arena::UpdateDefend(sBattle->Attacker(), sBattle->Timer(), sBattle->FreezeStart(), sBattle->FreezeEnd(),
+                            sBattle->Impact(), sBattle->AttackCounter());
     } else {
-        Arena::UpdateDefend(-1, 0, 0);
+        Arena::UpdateDefend(-1, 0, 0, 0, 0, Counter::EITHER);
     }
     Arena::SetGuarding(sBattle->IsGuarding());
     if (phase == Phase::MENU) {
         Arena::ReleasePull();
     }
-    Arena::SetReticles(sBattle->SelectedFoe(), phase == Phase::DEFEND ? 0 : -1);
+    Arena::SetReticles(sBattle->SelectedFoe(), phase == Phase::DEFEND || phase == Phase::RALLY ? 0 : -1);
     if (phase == Phase::TARGET) {
         Arena::SetGlow(sBattle->SelectedFoe(), sBattle->Cursor());
     } else {
@@ -470,15 +538,11 @@ static void OnFrame() {
 
     TestControls(&gPlayState->state.input[0]);
 
-    if (sAmbushTimer > 0 && --sAmbushTimer == 0) {
-        sAmbusher = nullptr;
-    }
-
     if (sCooldown > 0) {
         sCooldown--;
     }
-    if ((sCooldown == 0 || sAmbusher != nullptr) && CanStartBattle(player)) {
-        LookForEnemy(player);
+    if (CanStartBattle(player, false)) {
+        LookForBoss(player);
     }
 }
 
@@ -541,9 +605,8 @@ static void HideLostLimbs(va_list originalArgs) {
 static void RegisterCombat() {
     COND_HOOK(OnGameFrameUpdate, true, OnFrame);
     COND_HOOK(OnPlayerUpdate, true, PutAwayBlockedItem);
-    COND_HOOK(ShouldActorUpdate, true, WatchForSeeds);
+    COND_HOOK(ShouldActorUpdate, true, WatchForHits);
     COND_HOOK(OnSceneInit, true, [](int16_t) {
-        sAmbusher = nullptr;
         Arena::Reset(false);
         EndBattle(40);
     });
@@ -555,6 +618,15 @@ static void RegisterCombat() {
 
     COND_VB_SHOULD(VB_PLAYER_OVERRIDE_LIMB_DRAW, true, { HideLostLimbs(args); });
     COND_VB_SHOULD(VB_PLAYER_OVERRIDE_LIMB_DRAW_PAUSE, true, { HideLostLimbs(args); });
+
+    // Hurt legs slow Link down
+    COND_VB_SHOULD(VB_PLAYER_MODIFY_RUN_SPEED, true, {
+        va_arg(args, Player*);
+        f32* speedTarget = va_arg(args, f32*);
+        if (LINK_IS_ADULT) {
+            *speedTarget *= sBody.MoveFactor();
+        }
+    });
 
     COND_VB_SHOULD(VB_PLAY_LOW_HEALTH_ALARM, true, {
         static f32 volume = 0.35f;

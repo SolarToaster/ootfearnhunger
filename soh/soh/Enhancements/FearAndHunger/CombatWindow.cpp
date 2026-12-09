@@ -1,6 +1,7 @@
 // The battle screen: party on the left, enemies on the right, commands bottom left,
 // the timing minigame and dialogue in the middle, and the battle log bottom right.
 // Each panel uses an image from a mod if one exists at its path, and a plain style otherwise.
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <unordered_map>
@@ -213,11 +214,14 @@ static void DrawParty(const Body& body) {
     for (int i = 0; i < LIMB_COUNT; i++) {
         ImVec2 pos = At(44.0f + (i % 2) * 190.0f, 380.0f + (i / 2) * 40.0f);
         if (body.Has(i)) {
-            TextAt(pos, body.hp[i] < 50 ? sGold : sWhite, std::string(names[i]) + " " + std::to_string(body.hp[i]));
+            const ImVec4& color =
+                body.hp[i] <= LEG_CRIPPLED_HP ? sRed : (body.hp[i] <= LEG_INJURED_HP ? sGold : sWhite);
+            TextAt(pos, color, std::string(names[i]) + " " + std::to_string(body.hp[i]));
         } else {
             TextAt(pos, sRed, std::string(names[i]) + " LOST");
         }
     }
+    TextAt(At(44, 460), body.Speed() < BASE_SPEED ? sGold : sWhite, "Speed " + std::to_string(body.Speed()));
 }
 
 static void DrawFoes(const Battle& battle) {
@@ -302,7 +306,7 @@ static void DrawCommands(ImDrawList* draw, const Battle& battle) {
 }
 
 // The zones start one frame early so that pressing as the marker enters them counts
-static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow) {
+static void DrawTimingBar(const Battle& battle, int window) {
     ImVec2 pos = At(700, 760);
     ImVec2 end = At(1390, 800);
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -317,8 +321,7 @@ static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow
     };
 
     draw->AddRectFilled(pos, end, IM_COL32(20, 30, 45, 255), 3.0f);
-    zone(dodgeWindow, IM_COL32(40, 100, 190, 255));
-    zone(parryWindow, IM_COL32(210, 160, 30, 255));
+    zone(window, IM_COL32(210, 160, 30, 255));
     draw->AddRect(pos, end, IM_COL32(200, 210, 230, 255), 3.0f);
 
     float marker = pos.x + width * battle.Timer() / impact;
@@ -326,30 +329,84 @@ static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow
                         battle.HasPressed() ? IM_COL32(120, 120, 120, 255) : IM_COL32(255, 255, 255, 255));
 }
 
+static const char* SwingName(Swing swing) {
+    switch (swing) {
+        case Swing::RIGHT:
+            return "RIGHT +";
+        case Swing::LEFT:
+            return "LEFT +";
+        case Swing::STAB:
+            return "UP +";
+        default:
+            return "";
+    }
+}
+
+static void DrawFlurry(ImDrawList* draw, const Battle& battle) {
+    TextAt(At(670, 610), sGold, "FLURRY   " + std::to_string(battle.FlurryHits()) + " hits");
+
+    ImGui::SetWindowFontScale(3.0f * sScale);
+    ImGui::SetCursorScreenPos(At(860, 700));
+    const char* direction = SwingName(battle.FlurrySwing());
+    if (direction[0] != '\0') {
+        ImGui::TextColored(sWhite, "%s", direction);
+        ImGui::SameLine(0.0f, 16.0f * sScale);
+    }
+    ButtonHint(gBBtnSymbolTex, sBColor, "");
+    ImGui::SetWindowFontScale(1.5f * sScale);
+
+    // Time left for this swing
+    ImVec2 pos = At(700, 820);
+    ImVec2 end = At(1390, 840);
+    float left = std::clamp(static_cast<float>(battle.FlurryTimeLeft()) / 24.0f, 0.0f, 1.0f);
+    draw->AddRectFilled(pos, end, IM_COL32(20, 30, 45, 255), 3.0f);
+    draw->AddRectFilled(pos, ImVec2(pos.x + (end.x - pos.x) * left, end.y), IM_COL32(210, 160, 30, 255), 3.0f);
+}
+
+// The ball flies between Link on the left and the enemy on the right
+static void DrawRally(ImDrawList* draw, const Battle& battle) {
+    const Foe& foe = battle.Foes()[battle.Attacker()];
+    TextAt(At(670, 610), sGold,
+           "Return it!   " + std::to_string(battle.RallyReturns()) + " / " + std::to_string(battle.RallyNeeded()));
+
+    ImVec2 left = At(720, 760);
+    ImVec2 right = At(1370, 760);
+    draw->AddLine(left, right, IM_COL32(80, 90, 110, 255), 2.0f * sScale);
+    TextAt(At(690, 790), sGreen, "Link");
+    TextAt(At(1300, 790), sRed, foe.name);
+
+    int timer = battle.Timer();
+    float travel = static_cast<float>(battle.RallyTravel());
+    // Out to the enemy while the timer is below zero, then back
+    float t = timer < 0 ? 1.0f - static_cast<float>(-timer) / travel : static_cast<float>(timer) / travel;
+    t = std::clamp(t, 0.0f, 1.0f);
+    float x = right.x + (left.x - right.x) * (timer < 0 ? 1.0f - t : t);
+    draw->AddCircleFilled(ImVec2(x, left.y), 16.0f * sScale, IM_COL32(170, 230, 255, 255));
+    draw->AddCircle(ImVec2(x, left.y), 22.0f * sScale, IM_COL32(90, 160, 255, 180), 0, 3.0f * sScale);
+
+    ImGui::SetCursorScreenPos(At(860, 850));
+    if (battle.RallyButtonB()) {
+        ButtonHint(gBBtnSymbolTex, sBColor, "as it reaches you");
+    } else {
+        ButtonHint(gABtnSymbolTex, sAColor, "as it reaches you");
+    }
+}
+
 static void DrawMinigame(ImDrawList* draw, const Battle& battle) {
     Phase phase = battle.GetPhase();
-    if (phase != Phase::DEFEND && phase != Phase::SKILL_TIMING) {
+    if (phase != Phase::SKILL_TIMING && phase != Phase::FLURRY && phase != Phase::RALLY) {
         return;
     }
-    const Body& body = GetBody();
 
     Panel(draw, sMinigameArt, At(644, 587), At(1446, 906), IM_COL32(60, 15, 20, 220), false);
 
-    if (phase == Phase::DEFEND) {
-        const Foe& attacker = battle.Foes()[battle.Attacker()];
-        TextAt(At(670, 610), attacker.severing ? sRed : sGold, attacker.severing ? "SEVERING STRIKE" : "Incoming!");
-        DrawTimingBar(battle, body.LegCount() == 2 ? battle.DodgeWindow() : 0,
-                      body.Has(ARM_RIGHT) ? battle.ParryWindow() : 0);
-        ImGui::SetCursorScreenPos(At(700, 840));
-        if (body.LegCount() == 2) {
-            ButtonHint(gABtnSymbolTex, sAColor, "Dodge (blue)");
-        }
-        if (body.Has(ARM_RIGHT)) {
-            ButtonHint(gBBtnSymbolTex, sBColor, "Parry (gold)");
-        }
+    if (phase == Phase::FLURRY) {
+        DrawFlurry(draw, battle);
+    } else if (phase == Phase::RALLY) {
+        DrawRally(draw, battle);
     } else {
         TextAt(At(670, 610), sGold, "Skill");
-        DrawTimingBar(battle, 0, battle.SkillWindow());
+        DrawTimingBar(battle, battle.SkillWindow());
         ImGui::SetCursorScreenPos(At(700, 840));
         ButtonHint(gABtnSymbolTex, sAColor, "in the gold zone!");
     }
@@ -376,6 +433,12 @@ static void DrawDialogue(ImDrawList* draw, const Battle& battle) {
     } else if (phase == Phase::DEFEND) {
         int attacker = battle.Attacker();
         WrappedTextAt(At(666, 940), width, battle.Foes()[attacker].severing ? sRed : sGold, battle.Intent(attacker));
+        // No warning but the flash itself
+        ImGui::SetWindowFontScale(1.1f * sScale);
+        ImGui::SetCursorScreenPos(At(666, 1020));
+        ButtonHint(gBBtnSymbolTex, sBColor, "Parry: white or gold flash");
+        ButtonHint(gABtnSymbolTex, sAColor, "Dodge: white or blue flash");
+        ImGui::SetWindowFontScale(1.5f * sScale);
     } else {
         WrappedTextAt(At(666, 940), width, sWhite, battle.Message());
     }

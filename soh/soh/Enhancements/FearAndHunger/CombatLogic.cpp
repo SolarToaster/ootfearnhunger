@@ -8,16 +8,22 @@ static const char* sLimbNames[] = { "LEFT ARM", "RIGHT ARM", "LEFT LEG", "RIGHT 
 
 constexpr int RESULT_FRAMES = 30;
 constexpr int SKILL_IMPACT = 24;
+// The attack holds still this long before the blow; about a third of a second
+constexpr int FREEZE_FRAMES = 6;
+constexpr int FLURRY_START_FRAMES = 24;
+constexpr int FLURRY_MIN_FRAMES = 7;
 
-Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll, bool ambush)
-    : mBody(body), mLoadout(mDefaultLoadout), mRoll(std::move(roll)), mAmbush(ambush) {
+Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll, Opening opening)
+    : mBody(body), mLoadout(mDefaultLoadout), mRoll(std::move(roll)), mAmbush(opening == Opening::ENEMIES_FIRST),
+      mLinkFirst(opening == Opening::LINK_FIRST) {
     mDefaultLoadout.weapons.push_back({ "Sword", 20 });
     Setup(enemies);
 }
 
 Battle::Battle(Body& body, Loadout& loadout, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll,
-               bool ambush)
-    : mBody(body), mLoadout(loadout), mRoll(std::move(roll)), mAmbush(ambush) {
+               Opening opening)
+    : mBody(body), mLoadout(loadout), mRoll(std::move(roll)), mAmbush(opening == Opening::ENEMIES_FIRST),
+      mLinkFirst(opening == Opening::LINK_FIRST) {
     Setup(enemies);
 }
 
@@ -39,6 +45,7 @@ void Battle::Setup(const std::vector<EnemyStats>& enemies) {
             foe.name += std::string(" ") + static_cast<char>('A' + before);
         }
         foe.hp = stats.hp;
+        foe.speed = std::max(1, stats.speed + mRoll(7) - 3);
         mFoes.push_back(foe);
     }
     StartTurn();
@@ -86,13 +93,21 @@ std::vector<int> Battle::LivingFoes() const {
     return living;
 }
 
+// The fastest foe still to act. Before Link has acted, only those faster than him
 int Battle::NextAttacker() const {
+    int next = -1;
     for (int i = 0; i < (int)mFoes.size(); i++) {
-        if (mFoes[i].Alive() && !mFoes[i].acted) {
-            return i;
+        const Foe& foe = mFoes[i];
+        // A downed foe always gives Link his turn first
+        bool waits = mLinkFirst || foe.grounded || foe.speed <= LinkSpeed();
+        if (!foe.Alive() || foe.acted || (!mActionDone && waits)) {
+            continue;
+        }
+        if (next < 0 || foe.speed > mFoes[next].speed) {
+            next = i;
         }
     }
-    return -1;
+    return next;
 }
 
 int Battle::SelectedFoe() const {
@@ -104,8 +119,19 @@ int Battle::SelectedFoe() const {
 
 std::string Battle::Intent(int index) const {
     const Foe& foe = mFoes[index];
-    std::string text = foe.name + (foe.severing ? " winds up a SEVERING STRIKE at your " : " aims at your ");
-    return text + sLimbNames[foe.intentLimb];
+    std::string text;
+    if (foe.grounded) {
+        text = foe.name + " is down, and will rise";
+    } else if (foe.stats.floating) {
+        text = foe.name + " gathers a ball of energy";
+    } else {
+        text = foe.name + (foe.severing ? " winds up a SEVERING STRIKE at your " : " aims at your ") +
+               sLimbNames[foe.intentLimb];
+    }
+    if (!mLinkFirst && foe.speed > LinkSpeed()) {
+        text += ", before you";
+    }
+    return text;
 }
 
 // Attacks without a weapon, by whatever limbs are left
@@ -116,7 +142,7 @@ std::string Battle::BasicAttackName() const {
     if (mBody.Has(ARM_RIGHT)) {
         return "Shield Strike";
     }
-    return mBody.LegCount() == 2 ? "Kick" : "Headbutt";
+    return mBody.CrippledLegs() < 2 ? "Kick" : "Headbutt";
 }
 
 Event Battle::BasicAttackEvent() const {
@@ -126,14 +152,14 @@ Event Battle::BasicAttackEvent() const {
     if (mBody.Has(ARM_RIGHT)) {
         return Event::SHIELD_STRIKE;
     }
-    return mBody.LegCount() == 2 ? Event::KICK : Event::HEADBUTT;
+    return mBody.CrippledLegs() < 2 ? Event::KICK : Event::HEADBUTT;
 }
 
 int Battle::BasicAttackDamage() const {
     if (mBody.Has(ARM_RIGHT) && !mBody.Has(ARM_LEFT)) {
         return 12;
     }
-    if (mBody.Has(ARM_LEFT) || mBody.LegCount() == 2) {
+    if (mBody.Has(ARM_LEFT) || mBody.CrippledLegs() < 2) {
         return mBody.Has(ARM_LEFT) ? 10 : 12;
     }
     return 8;
@@ -260,28 +286,45 @@ int Battle::HitChance(Target target) const {
     }
 }
 
-int Battle::ParryWindow() const {
-    return mAttacker >= 0 && mFoes[mAttacker].LegsBroken() ? 5 : 3;
+bool Battle::IsMelee() const {
+    switch (mAction) {
+        case Action::ATTACK:
+            return mChoice.kind != Choice::Kind::BOW;
+        case Action::JUMP_SLASH:
+        case Action::SHIELD_BASH:
+        case Action::FLURRY:
+            return true;
+        default:
+            return false;
+    }
 }
 
-int Battle::DodgeWindow() const {
-    if (mAttacker < 0) {
-        return 6;
+bool Battle::CanReach(int foe) const {
+    return !IsMelee() || !mFoes[foe].OutOfReach();
+}
+
+// A swing of a Flurry does a third of a plain attack with the first weapon to hand
+int Battle::FlurryHitDamage() const {
+    for (const Choice& choice : AttackChoices()) {
+        if (choice.kind != Choice::Kind::BOW && ChoiceUsable(choice)) {
+            return std::max(1, ChoiceDamage(choice) / 3);
+        }
     }
-    const Foe& foe = mFoes[mAttacker];
-    return (foe.severing ? 3 : 6) + (foe.LegsBroken() ? 2 : 0);
+    return std::max(1, BasicAttackDamage() / 3);
 }
 
 std::vector<Option> Battle::Options() const {
+    bool meleeTarget =
+        std::any_of(mFoes.begin(), mFoes.end(), [](const Foe& f) { return f.Alive() && !f.OutOfReach(); });
     if (mPhase == Phase::MENU) {
         std::vector<Choice> choices = AttackChoices();
         std::string attack = choices.size() == 1 ? "Attack (" + ChoiceName(choices[0]) + ")" : "Attack";
         return {
-            { attack, true },
+            { attack, choices.size() > 1 || meleeTarget },
             { "Guard", mBody.Has(ARM_RIGHT) },
-            { "Skills (" + std::to_string(mCharges) + ")", mCharges > 0 || !SpellChoices().empty() },
+            { "Skills (" + std::to_string(mCharges) + ")", mCharges > 0 || !mFlurryUsed || !SpellChoices().empty() },
             { "Items", !ToolChoices().empty() || !BottleChoices().empty() },
-            { "Flee", mBody.LegCount() > 0 },
+            { "Flee", true },
         };
     }
     if (mPhase == Phase::ATTACK_MENU) {
@@ -293,7 +336,7 @@ std::vector<Option> Battle::Options() const {
             } else if (choice.kind == Choice::Kind::WEAPON && mLoadout.weapons[choice.weapon].usesSticks) {
                 label += " (" + std::to_string(mLoadout.sticks) + ")";
             }
-            options.push_back({ label, ChoiceUsable(choice) });
+            options.push_back({ label, ChoiceUsable(choice) && (choice.kind == Choice::Kind::BOW || meleeTarget) });
         }
         return options;
     }
@@ -306,8 +349,11 @@ std::vector<Option> Battle::Options() const {
     }
     if (mPhase == Phase::SKILL_MENU) {
         return {
-            { "Jump Slash (left arm, both legs)", mCharges > 0 && mBody.Has(ARM_LEFT) && mBody.LegCount() == 2 },
-            { "Shield Bash (right arm)", mCharges > 0 && mBody.Has(ARM_RIGHT) },
+            { "Jump Slash (left arm, sound legs)",
+              meleeTarget && mCharges > 0 && mBody.Has(ARM_LEFT) && mBody.CrippledLegs() == 0 },
+            { "Shield Bash (right arm)", meleeTarget && mCharges > 0 && mBody.Has(ARM_RIGHT) },
+            { mFlurryUsed ? "Flurry (used)" : "Flurry (once a fight)",
+              meleeTarget && !mFlurryUsed && mBody.Has(ARM_LEFT) },
             { "Magic", !SpellChoices().empty() },
         };
     }
@@ -339,7 +385,8 @@ std::vector<Option> Battle::Options() const {
     if (mPhase == Phase::ENEMY_SELECT) {
         std::vector<Option> options;
         for (int i : LivingFoes()) {
-            options.push_back({ mFoes[i].name + "  HP " + std::to_string(mFoes[i].hp), true });
+            std::string label = mFoes[i].name + "  HP " + std::to_string(mFoes[i].hp);
+            options.push_back({ CanReach(i) ? label : label + "  (out of reach)", CanReach(i) });
         }
         return options;
     }
@@ -408,8 +455,8 @@ void Battle::ShowResult(Phase phase) {
 
 void Battle::Commit(StepResult& result) {
     mGuarding = mAction == Action::GUARD;
-    // With no legs the enemy moves first
-    if (mBody.LegCount() == 0) {
+    // Faster foes move before Link
+    if (NextAttacker() >= 0) {
         StartDefend(result);
     } else {
         ResolveAction(result);
@@ -418,9 +465,16 @@ void Battle::Commit(StepResult& result) {
 
 void Battle::ResolveAction(StepResult& result) {
     mActionDone = true;
+    mLinkFirst = false;
     // The chosen foe may already have fallen to a counter when it moved first
     if (!mFoes[mFoe].Alive()) {
         mFoe = LivingFoes()[0];
+    }
+    if (!CanReach(mFoe)) {
+        mMessage = mFoes[mFoe].name + " is out of reach.";
+        result.sound = Sound::DENIED;
+        ShowResult(Phase::ACTION_RESULT);
+        return;
     }
 
     switch (mAction) {
@@ -483,6 +537,9 @@ void Battle::ResolveAction(StepResult& result) {
             result.sound = Sound::CONFIRM;
             result.event = Event::GUARD;
             break;
+        case Action::FLURRY:
+            StartFlurry(result);
+            return;
         case Action::JUMP_SLASH:
         case Action::SHIELD_BASH:
             mCharges--;
@@ -494,7 +551,7 @@ void Battle::ResolveAction(StepResult& result) {
             mPressFrame = -1;
             return;
         case Action::FLEE:
-            mFled = mRoll(100) < (mBody.LegCount() == 2 ? 75 : 30);
+            mFled = mRoll(100) < mBody.FleeChance();
             result.event = Event::FLEE;
             mMessage = mFled ? "You get away." : "You fail to get away.";
             result.sound = mFled ? Sound::CONFIRM : Sound::DENIED;
@@ -780,24 +837,55 @@ void Battle::ResolveSkill(StepResult& result) {
 
 void Battle::StartDefend(StepResult& result) {
     mAttacker = NextAttacker();
-    mPhase = Phase::DEFEND;
+    Foe& foe = mFoes[mAttacker];
     mTimer = 0;
-    mImpact = 24 + mRoll(14);
     mPressFrame = -1;
     mPress = Press::NONE;
     mMessage = mAmbush ? "Ambush!" : "";
     mAmbush = false;
+    result.foe = mAttacker;
+
+    if (foe.grounded) {
+        foe.grounded = false;
+        foe.acted = true;
+        mMessage = foe.name + " rises back into the air.";
+        result.event = Event::RISES;
+        ShowResult(Phase::DEFEND_RESULT);
+        return;
+    }
+    if (foe.stats.floating) {
+        StartRally(result);
+        return;
+    }
+
+    mPhase = Phase::DEFEND;
+    // No telling exactly when it will strike
+    mFreezeStart = 14 + mRoll(12);
+    mFreezeLength = (foe.severing ? FREEZE_FRAMES - 1 : FREEZE_FRAMES) + (foe.LegsBroken() ? 2 : 0);
+    mImpact = FreezeEnd() + 3;
+    switch (foe.stats.counter) {
+        case Counter::EITHER: {
+            int roll = mRoll(4);
+            mCounter = roll < 2 ? Counter::EITHER : (roll == 2 ? Counter::PARRY_ONLY : Counter::DODGE_ONLY);
+            break;
+        }
+        default:
+            mCounter = foe.stats.counter;
+            break;
+    }
     result.sound = Sound::TELL;
     result.event = Event::FOE_ATTACK;
-    result.foe = mAttacker;
 }
 
 void Battle::ResolveDefend(StepResult& result) {
     Foe& foe = mFoes[mAttacker];
     foe.acted = true;
 
-    int window = mPress == Press::PARRY ? ParryWindow() : DodgeWindow();
-    bool timed = mPress != Press::NONE && mPressFrame >= mImpact - window + 1 && mPressFrame <= mImpact + 1;
+    // Hurt legs leave less time to get out of the way
+    int window = mPress == Press::PARRY ? mFreezeLength
+                                        : std::max(2, mFreezeLength - mBody.InjuredLegs() - mBody.CrippledLegs());
+    bool allowed = mPress == Press::PARRY ? mCounter != Counter::DODGE_ONLY : mCounter != Counter::PARRY_ONLY;
+    bool timed = mPress != Press::NONE && allowed && mPressFrame >= mFreezeStart && mPressFrame < mFreezeStart + window;
     int damage = foe.WeaponBroken() ? foe.stats.damage / 2 : foe.stats.damage;
     int wear = mExposed == mAttacker ? 2 : 1;
     bool limbHit = foe.intentLimb != NO_LIMB && mBody.Has(foe.intentLimb);
@@ -828,13 +916,155 @@ void Battle::ResolveDefend(StepResult& result) {
         result.damage = damage;
         result.sound = Sound::HURT;
         result.event = Event::HURT;
-        mMessage = "You are hit.";
-        if (limbHit) {
+        if (mPress == Press::NONE) {
+            mMessage = "You are hit.";
+        } else if (!allowed) {
+            mMessage = mPress == Press::PARRY ? "That blow can't be parried!" : "That blow can't be dodged!";
+        } else {
+            mMessage = mPressFrame < mFreezeStart ? "Too soon! You are hit." : "Too late! You are hit.";
+        }
+        if (limbHit && (foe.intentLimb == LEG_LEFT || foe.intentLimb == LEG_RIGHT)) {
+            int& hp = mBody.hp[foe.intentLimb];
+            hp = std::max(1, hp - (foe.severing ? 70 : 35) * wear);
+            if (hp <= LEG_CRIPPLED_HP) {
+                mMessage += std::string(" Your ") + sLimbNames[foe.intentLimb] + " is crippled!";
+            } else if (hp <= LEG_INJURED_HP) {
+                mMessage += std::string(" Your ") + sLimbNames[foe.intentLimb] + " is injured.";
+            }
+        } else if (limbHit) {
             mBody.hp[foe.intentLimb] = foe.severing ? 0 : std::max(0, mBody.hp[foe.intentLimb] - 40 * wear);
             if (!mBody.Has(foe.intentLimb)) {
-                mMessage = std::string("Your ") + sLimbNames[foe.intentLimb] + " is SEVERED!";
+                mMessage += std::string(" Your ") + sLimbNames[foe.intentLimb] + " is SEVERED!";
             }
         }
+    }
+    result.foe = mAttacker;
+    ShowResult(Phase::DEFEND_RESULT);
+}
+
+void Battle::StartFlurry(StepResult& result) {
+    mFlurryUsed = true;
+    mPhase = Phase::FLURRY;
+    mTimer = 0;
+    mFlurryLimit = FLURRY_START_FRAMES;
+    mFlurryHits = 0;
+    mFlurryDamage = 0;
+    mSwing = static_cast<Swing>(mRoll(4));
+    mMessage = "Flurry!";
+    result.sound = Sound::CONFIRM;
+    result.foe = mFoe;
+}
+
+void Battle::EndFlurry(const std::string& why) {
+    mMessage = "Flurry: " + std::to_string(mFlurryHits) + (mFlurryHits == 1 ? " hit for " : " hits for ") +
+               std::to_string(mFlurryDamage) + " damage." + why;
+    ShowResult(Phase::ACTION_RESULT);
+}
+
+void Battle::StepFlurry(const Input& input, StepResult& result) {
+    mTimer++;
+    if (!input.b) {
+        if (mTimer > mFlurryLimit) {
+            result.sound = Sound::DENIED;
+            EndFlurry(" Too slow.");
+        }
+        return;
+    }
+
+    Swing swing = input.holdRight ? Swing::RIGHT
+                                  : (input.holdLeft ? Swing::LEFT : (input.holdUp ? Swing::STAB : Swing::OVERHEAD));
+    if (swing != mSwing || !mBody.Has(ARM_LEFT)) {
+        result.sound = Sound::DENIED;
+        EndFlurry(" You fumble the swing.");
+        return;
+    }
+
+    Foe& foe = mFoes[mFoe];
+    int hpBefore = foe.hp;
+    std::string note = DamageFoe(foe, Target::BODY, FlurryHitDamage());
+    mFlurryDamage += hpBefore - foe.hp;
+    mFlurryHits++;
+    result.sound = Sound::HIT;
+    result.event = static_cast<Event>(static_cast<int>(Event::FLURRY_RIGHT) + static_cast<int>(swing));
+    result.foe = mFoe;
+
+    for (const Choice& choice : AttackChoices()) {
+        if (choice.kind == Choice::Kind::WEAPON && ChoiceUsable(choice)) {
+            const Weapon& weapon = mLoadout.weapons[choice.weapon];
+            if (weapon.usesSticks && mRoll(100) < weapon.breakPercent) {
+                mLoadout.sticks--;
+                result.sound = Sound::BREAK;
+                EndFlurry(" The " + weapon.name + " snaps!" + note);
+                return;
+            }
+            break;
+        }
+    }
+    if (!foe.Alive()) {
+        EndFlurry(note);
+        return;
+    }
+
+    // Never the same swing twice running, and less time for each
+    mSwing = static_cast<Swing>((static_cast<int>(mSwing) + 1 + mRoll(3)) % 4);
+    mFlurryLimit = std::max(FLURRY_MIN_FRAMES, mFlurryLimit - 2);
+    mTimer = 0;
+}
+
+// The lower its health, the more returns it takes and the faster the ball flies
+void Battle::StartRally(StepResult& result) {
+    Foe& foe = mFoes[mAttacker];
+    float pressure = 1.0f - static_cast<float>(foe.hp) / static_cast<float>(std::max(1, foe.stats.hp));
+    mRallyNeeded = 2 + static_cast<int>(pressure * 4.0f + 0.5f);
+    mRallyTravel = 16 - static_cast<int>(pressure * 6.0f);
+    mRallyWindow = 6 - static_cast<int>(pressure * 3.0f);
+    mRallyReturns = 0;
+    mPhase = Phase::RALLY;
+    mMessage = foe.name + " hurls a ball of energy!";
+    result.sound = Sound::TELL;
+    result.event = Event::FOE_ATTACK;
+}
+
+void Battle::StepRally(const Input& input, StepResult& result) {
+    Foe& foe = mFoes[mAttacker];
+    mTimer++;
+
+    bool pressed = input.a || input.b;
+    bool inWindow = mTimer > mRallyTravel - mRallyWindow && mTimer <= mRallyTravel + 1;
+    bool right = RallyButtonB() ? (input.b && !input.a) : (input.a && !input.b);
+
+    if (pressed && inWindow && right) {
+        mRallyReturns++;
+        result.sound = Sound::PARRY;
+        result.event = Event::RALLY_RETURN;
+        result.foe = mAttacker;
+        if (mRallyReturns >= mRallyNeeded) {
+            foe.acted = true;
+            foe.grounded = true;
+            mMessage = "It can't return it! The ball strikes " + foe.name + " down." + DamageFoe(foe, Target::BODY, 20);
+            result.event = Event::GROUNDED;
+            ShowResult(Phase::DEFEND_RESULT);
+        } else {
+            // Over to the enemy and back
+            mTimer = -mRallyTravel;
+        }
+        return;
+    }
+    if (!pressed && mTimer <= mRallyTravel + 1) {
+        return;
+    }
+
+    foe.acted = true;
+    if (mShielded) {
+        mMessage = "Nayru's Love turns the ball aside.";
+        result.sound = Sound::PARRY;
+        result.event = Event::BLOCKED;
+    } else {
+        result.damage = mGuarding && mBody.Has(ARM_RIGHT) ? foe.stats.damage / 2 : foe.stats.damage;
+        mMessage =
+            mGuarding && mBody.Has(ARM_RIGHT) ? "The ball crackles against your shield." : "The energy ball hits you!";
+        result.sound = Sound::HURT;
+        result.event = Event::HURT;
     }
     result.foe = mAttacker;
     ShowResult(Phase::DEFEND_RESULT);
@@ -922,11 +1152,12 @@ StepResult Battle::Step(const Input& input) {
                     mTool = ToolChoices()[mCursor];
                     ChooseFoe(result, -1);
                 } else if (mPhase == Phase::SKILL_MENU) {
-                    if (mCursor == 2) {
+                    if (mCursor == 3) {
                         mPhase = Phase::MAGIC_MENU;
                         mCursor = 0;
                     } else {
-                        mAction = mCursor == 0 ? Action::JUMP_SLASH : Action::SHIELD_BASH;
+                        Action skills[] = { Action::JUMP_SLASH, Action::SHIELD_BASH, Action::FLURRY };
+                        mAction = skills[mCursor];
                         ChooseFoe(result, -1);
                     }
                 } else if (mPhase == Phase::ENEMY_SELECT) {
@@ -945,8 +1176,8 @@ StepResult Battle::Step(const Input& input) {
             }
             if (mTimer > mImpact) {
                 // The limb the skill needs may have been lost to an enemy that moved first
-                bool usable =
-                    mAction == Action::JUMP_SLASH ? mBody.Has(ARM_LEFT) && mBody.LegCount() == 2 : mBody.Has(ARM_RIGHT);
+                bool usable = mAction == Action::JUMP_SLASH ? mBody.Has(ARM_LEFT) && mBody.CrippledLegs() == 0
+                                                            : mBody.Has(ARM_RIGHT);
                 if (usable) {
                     ResolveSkill(result);
                 } else {
@@ -957,22 +1188,24 @@ StepResult Battle::Step(const Input& input) {
             break;
         case Phase::DEFEND:
             mTimer++;
-            if (mPressFrame < 0 && (input.a || input.b)) {
-                bool canParry = mBody.Has(ARM_RIGHT);
-                bool canDodge = mBody.LegCount() == 2;
-                if (input.b && canParry) {
-                    mPress = Press::PARRY;
-                    mPressFrame = mTimer;
-                } else if (input.a && canDodge) {
-                    mPress = Press::DODGE;
-                    mPressFrame = mTimer;
-                } else {
+            // One try: pressing before the freeze, or the wrong one, loses it
+            if (mPress == Press::NONE && (input.a || input.b)) {
+                if (input.b && !mBody.Has(ARM_RIGHT)) {
                     result.sound = Sound::DENIED;
+                } else {
+                    mPress = input.b ? Press::PARRY : Press::DODGE;
+                    mPressFrame = mTimer;
                 }
             }
-            if (mTimer > mImpact) {
+            if (mTimer >= mImpact) {
                 ResolveDefend(result);
             }
+            break;
+        case Phase::FLURRY:
+            StepFlurry(input, result);
+            break;
+        case Phase::RALLY:
+            StepRally(input, result);
             break;
         case Phase::ACTION_RESULT:
             if (++mTimer < RESULT_FRAMES) {
@@ -1019,12 +1252,19 @@ void Battle::ChooseFoe(StepResult& result, int foe) {
     // Bombs and nuts hit everyone
     bool everyone = (mAction == Action::TOOL && (mTool == Tool::BOMB || mTool == Tool::NUT)) ||
                     mAction == Action::SPELL || mAction == Action::DRINK;
-    if (foe < 0 && living.size() > 1 && !everyone) {
-        mPhase = Phase::ENEMY_SELECT;
-        mCursor = 0;
-        return;
-    }
 
+    if (foe < 0) {
+        auto reachable = std::find_if(living.begin(), living.end(), [this](int i) { return CanReach(i); });
+        if (reachable == living.end()) {
+            result.sound = Sound::DENIED;
+            return;
+        }
+        if (living.size() > 1 && !everyone) {
+            mPhase = Phase::ENEMY_SELECT;
+            mCursor = static_cast<int>(reachable - living.begin());
+            return;
+        }
+    }
     mFoe = foe < 0 ? living[0] : foe;
     if (mAction == Action::ATTACK || mAction == Action::JUMP_SLASH) {
         mPhase = Phase::TARGET;

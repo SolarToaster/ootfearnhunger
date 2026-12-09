@@ -23,9 +23,11 @@ void Leave();
 // Immediate, for when there is no time to fade. Pass false if the scene is already gone
 void Reset(bool restore);
 
-void OnEvent(Event event, int foe);
-// Each frame; attacker is -1 when nobody is attacking
-void UpdateDefend(int attacker, int timer, int impact);
+// speed plays Link's move faster, for the quickening swings of a Flurry
+void OnEvent(Event event, int foe, float speed = 1.0f);
+// Each frame; attacker is -1 when nobody is attacking. The swing holds still and flashes from freezeStart
+// to freezeEnd, in the colour of what can stop it
+void UpdateDefend(int attacker, int timer, int freezeStart, int freezeEnd, int impact, Counter counter);
 void SetGuarding(bool guarding);
 // Lights up one part of a foe (a Part), or the whole foe with -1; foe -1 for none
 void SetGlow(int foe, int part);
