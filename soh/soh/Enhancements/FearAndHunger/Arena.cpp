@@ -40,6 +40,8 @@ constexpr int FADE_FRAMES = 6;
 constexpr float FOE_DISTANCE = 140.0f;
 constexpr float MELEE_DISTANCE = 60.0f;
 constexpr int LUNGE_FRAMES = 22;
+// 0 to 1000; lower brings the darkness closer
+constexpr s16 FOG_NEAR = 975;
 
 struct Fighter {
     Actor* actor = nullptr;
@@ -51,6 +53,7 @@ struct Fighter {
     bool attacking = false;
     int hitTimer = -1;
     bool dies = false;
+    bool explodes = false;
 
     // Put back if the actor survives
     PosRot home;
@@ -91,6 +94,9 @@ static int sLungeFoe = -1;
 static int sLungeTimer = 0;
 static float sLungeStep = 0.0f;
 static int sGlowFoe = -1;
+static int sPulledTo = -1;
+static s32 sActingModelGroup = -1;
+static int sFlashTimer = 0;
 static int sGlowPart = -1;
 
 // A point on the arena floor, measured from Link towards the enemies and to the right of the screen
@@ -223,7 +229,8 @@ static void PlayStance(float morph) {
     sLinkActing = false;
 }
 
-static void PlayLinkOnce(const char* name) {
+static void PlayLinkOnce(const char* name, s32 modelGroup = -1) {
+    sActingModelGroup = modelGroup;
     Player* player = GET_PLAYER(gPlayState);
     LinkAnimationHeader* anim = LinkAnim(name);
     LinkAnimation_Change(gPlayState, &player->skelAnime, anim, 1.0f, 0.0f, Animation_GetLastFrame(anim), ANIMMODE_ONCE,
@@ -264,6 +271,11 @@ static void PlaceLink() {
     Vec3f pos = sLinkPos;
     s16 yaw = sYaw;
 
+    if (sPulledTo >= 0 && sPulledTo < (int)sFighters.size()) {
+        sLungeFoe = sPulledTo;
+        sLungeStep = 1.0f;
+        sLungeTimer = 0;
+    }
     if (sLungeFoe >= 0 && sLungeFoe < (int)sFighters.size()) {
         Vec3f foe = FoePosition(sFighters[sLungeFoe]);
         float distance = Math_Vec3f_DistXZ(&sLinkPos, &foe);
@@ -454,6 +466,14 @@ static void UpdateHits() {
             continue;
         }
         Actor_SetColorFilter(fighter.actor, 0x4000, 255, 0, 8);
+        if (fighter.explodes) {
+            Vec3f zero = { 0.0f, 0.0f, 0.0f };
+            Vec3f pos = fighter.actor->world.pos;
+            pos.y += 20.0f;
+            EffectSsBomb2_SpawnLayered(gPlayState, &pos, &zero, &zero, 100, 19);
+            SoundSource_PlaySfxAtFixedWorldPos(gPlayState, &pos, 40, NA_SE_IT_BOMB_EXPLOSION);
+            fighter.explodes = false;
+        }
         if (fighter.dies) {
             fighter.alive = false;
             Actor_Kill(fighter.actor);
@@ -497,7 +517,10 @@ void Update() {
     }
 
     // Changing equipment on the pause screen must not put the sword away
-    Player_SetModelGroup(GET_PLAYER(gPlayState), sStanceModelGroup);
+    Player_SetModelGroup(GET_PLAYER(gPlayState), sActingModelGroup >= 0 ? sActingModelGroup : sStanceModelGroup);
+    if (sFlashTimer > 0) {
+        sFlashTimer--;
+    }
 
     UpdateHits();
     UpdateLunge();
@@ -522,6 +545,7 @@ bool IsReady() {
 void Leave() {
     FlushHits();
     sGlowFoe = -1;
+    sPulledTo = -1;
     sStage = Stage::FADE_OUT;
     sTimer = 0;
     BattleMusic::Stop();
@@ -540,6 +564,8 @@ void Reset(bool restore) {
     }
     sFighters.clear();
     sGlowFoe = -1;
+    sPulledTo = -1;
+    sActingModelGroup = -1;
     sStage = Stage::NONE;
 }
 
@@ -550,7 +576,29 @@ void OnEvent(Event event, int foe) {
 
     switch (event) {
         case Event::SWORD:
+        case Event::PUNCH:
             PlayLinkOnce(gPlayerAnim_link_fighter_normal_kiru);
+            break;
+        case Event::BOW:
+            PlayLinkOnce(gPlayerAnim_link_bow_bow_shoot_next, PLAYER_MODELGROUP_BOW_SLINGSHOT);
+            break;
+        case Event::BOMB:
+        case Event::BOMBCHU:
+            PlayLinkOnce(gPlayerAnim_link_normal_throw, PLAYER_MODELGROUP_EXPLOSIVES);
+            break;
+        case Event::NUT:
+            PlayLinkOnce(gPlayerAnim_link_normal_throw, PLAYER_MODELGROUP_DEFAULT);
+            sFlashTimer = 12;
+            break;
+        case Event::BOOMERANG:
+            PlayLinkOnce(gPlayerAnim_link_boom_throwR, PLAYER_MODELGROUP_BOOMERANG);
+            break;
+        case Event::HOOKSHOT:
+            PlayLinkOnce(gPlayerAnim_link_hook_shot_ready, PLAYER_MODELGROUP_HOOKSHOT);
+            break;
+        case Event::PULLED:
+            PlayLinkOnce(gPlayerAnim_link_hook_fly_start, PLAYER_MODELGROUP_HOOKSHOT);
+            sPulledTo = foe;
             break;
         case Event::SHIELD_STRIKE:
         case Event::SHIELD_BASH:
@@ -583,8 +631,9 @@ void OnEvent(Event event, int foe) {
             return;
     }
 
-    bool lunges = event == Event::SWORD || event == Event::SHIELD_STRIKE || event == Event::SHIELD_BASH ||
-                  event == Event::KICK || event == Event::HEADBUTT || event == Event::JUMP_SLASH;
+    bool lunges = event == Event::SWORD || event == Event::PUNCH || event == Event::SHIELD_STRIKE ||
+                  event == Event::SHIELD_BASH || event == Event::KICK || event == Event::HEADBUTT ||
+                  event == Event::JUMP_SLASH;
     if (lunges && foe >= 0) {
         sLungeFoe = foe;
         sLungeTimer = 0;
@@ -722,7 +771,11 @@ static void SetDeathFlags(Actor* actor) {
     }
 }
 
-void HitFoe(int foe, bool killed, int delay) {
+void ReleasePull() {
+    sPulledTo = -1;
+}
+
+void HitFoe(int foe, bool killed, int delay, bool explosive) {
     Fighter& fighter = sFighters[foe];
     if (!fighter.alive) {
         return;
@@ -733,6 +786,7 @@ void HitFoe(int foe, bool killed, int delay) {
         GameInteractor_ExecuteOnEnemyDefeat(fighter.actor);
     }
     fighter.hitTimer = delay;
+    fighter.explodes = explosive;
 }
 
 // Called where the game would have updated the actor
@@ -751,6 +805,7 @@ static void FreezeActors(void* actorRef, bool* result) {
 
     if (actor == &player->actor) {
         if (LinkAnimation_Update(gPlayState, &player->skelAnime) && sLinkActing) {
+            sActingModelGroup = -1;
             PlayStance(-6.0f);
         }
         return;
@@ -845,8 +900,44 @@ static Gfx* FillBlack(Gfx* gfx, int alpha) {
     return gfx;
 }
 
+// Black fog closes in around the fighters, and the scene's lights are dimmed
+static void DarkenScene() {
+    if (!sInArena) {
+        return;
+    }
+    // The game sets these afresh each frame it updates; while paused it does not, so scale only once
+    static u32 lastFrame = 0;
+    if (gPlayState->gameplayFrames == lastFrame) {
+        return;
+    }
+    lastFrame = gPlayState->gameplayFrames;
+
+    LightContext& light = gPlayState->lightCtx;
+    light.fogColor[0] = light.fogColor[1] = light.fogColor[2] = 0;
+    light.fogNear = FOG_NEAR;
+    for (int i = 0; i < 3; i++) {
+        light.ambientColor[i] = light.ambientColor[i] * 2 / 5;
+        gPlayState->envCtx.dirLight1.params.dir.color[i] = gPlayState->envCtx.dirLight1.params.dir.color[i] * 3 / 5;
+        gPlayState->envCtx.dirLight2.params.dir.color[i] = gPlayState->envCtx.dirLight2.params.dir.color[i] * 3 / 5;
+    }
+}
+
+static Gfx* FillWhite(Gfx* gfx, int alpha) {
+    gfx = Gfx_SetupDL_57(gfx);
+    gDPSetPrimColor(gfx++, 0, 0, 255, 255, 255, std::clamp(alpha, 0, 255));
+    gDPFillWideRectangle(gfx++, OTRGetRectDimensionFromLeftEdge(0), 0, OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH),
+                         SCREEN_HEIGHT);
+    return gfx;
+}
+
 // The blurred zoom and the fades, drawn over the world and under the HUD
 static void DrawTransition() {
+    if (sStage == Stage::FIGHT && sFlashTimer > 0) {
+        GraphicsContext* gfxCtx = gPlayState->state.gfxCtx;
+        OPEN_DISPS(gfxCtx);
+        OVERLAY_DISP = FillWhite(OVERLAY_DISP, sFlashTimer * 20);
+        CLOSE_DISPS(gfxCtx);
+    }
     if (sStage == Stage::NONE || sStage == Stage::FIGHT) {
         return;
     }
@@ -893,6 +984,7 @@ static void RegisterArena() {
         }
     });
     COND_HOOK(OnPlayDrawAfterSkyboxFilters, true, DrawDarkness);
+    COND_HOOK(OnPlayDrawBegin, true, DarkenScene);
     COND_HOOK(OnPlayDrawEnd, true, DrawTransition);
 }
 

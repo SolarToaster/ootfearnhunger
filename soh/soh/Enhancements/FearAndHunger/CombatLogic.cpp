@@ -10,7 +10,18 @@ constexpr int RESULT_FRAMES = 30;
 constexpr int SKILL_IMPACT = 24;
 
 Battle::Battle(Body& body, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll, bool ambush)
-    : mBody(body), mRoll(std::move(roll)), mAmbush(ambush) {
+    : mBody(body), mLoadout(mDefaultLoadout), mRoll(std::move(roll)), mAmbush(ambush) {
+    mDefaultLoadout.weapons.push_back({ "Sword", 20 });
+    Setup(enemies);
+}
+
+Battle::Battle(Body& body, Loadout& loadout, const std::vector<EnemyStats>& enemies, std::function<int(int)> roll,
+               bool ambush)
+    : mBody(body), mLoadout(loadout), mRoll(std::move(roll)), mAmbush(ambush) {
+    Setup(enemies);
+}
+
+void Battle::Setup(const std::vector<EnemyStats>& enemies) {
     for (const EnemyStats& stats : enemies) {
         int sameKind = 0;
         int before = 0;
@@ -96,9 +107,10 @@ std::string Battle::Intent(int index) const {
     return text + sLimbNames[foe.intentLimb];
 }
 
+// Attacks without a weapon, by whatever limbs are left
 std::string Battle::BasicAttackName() const {
     if (mBody.Has(ARM_LEFT)) {
-        return "Sword";
+        return "Punch";
     }
     if (mBody.Has(ARM_RIGHT)) {
         return "Shield Strike";
@@ -108,7 +120,7 @@ std::string Battle::BasicAttackName() const {
 
 Event Battle::BasicAttackEvent() const {
     if (mBody.Has(ARM_LEFT)) {
-        return Event::SWORD;
+        return Event::PUNCH;
     }
     if (mBody.Has(ARM_RIGHT)) {
         return Event::SHIELD_STRIKE;
@@ -117,13 +129,121 @@ Event Battle::BasicAttackEvent() const {
 }
 
 int Battle::BasicAttackDamage() const {
-    if (mBody.Has(ARM_LEFT)) {
-        return 20;
-    }
-    if (mBody.Has(ARM_RIGHT) || mBody.LegCount() == 2) {
+    if (mBody.Has(ARM_RIGHT) && !mBody.Has(ARM_LEFT)) {
         return 12;
     }
+    if (mBody.Has(ARM_LEFT) || mBody.LegCount() == 2) {
+        return mBody.Has(ARM_LEFT) ? 10 : 12;
+    }
     return 8;
+}
+
+std::vector<Battle::Choice> Battle::AttackChoices() const {
+    std::vector<Choice> choices;
+
+    if (mBody.Has(ARM_LEFT) && !mLoadout.weapons.empty()) {
+        for (int i = 0; i < (int)mLoadout.weapons.size(); i++) {
+            choices.push_back({ Choice::Kind::WEAPON, i });
+        }
+    } else {
+        choices.push_back({ Choice::Kind::UNARMED });
+    }
+    if (mLoadout.bow) {
+        choices.push_back({ Choice::Kind::BOW });
+    }
+    return choices;
+}
+
+bool Battle::ChoiceUsable(const Choice& choice) const {
+    switch (choice.kind) {
+        case Choice::Kind::WEAPON: {
+            const Weapon& weapon = mLoadout.weapons[choice.weapon];
+            return !(weapon.usesSticks && mLoadout.sticks <= 0) && !(weapon.twoHanded && !mBody.Has(ARM_RIGHT));
+        }
+        case Choice::Kind::BOW:
+            return mBody.ArmCount() == 2 && mLoadout.arrows > 0;
+        default:
+            return true;
+    }
+}
+
+std::string Battle::ChoiceName(const Choice& choice) const {
+    switch (choice.kind) {
+        case Choice::Kind::WEAPON:
+            return mLoadout.weapons[choice.weapon].name;
+        case Choice::Kind::BOW:
+            return "arrow";
+        default:
+            return BasicAttackName();
+    }
+}
+
+int Battle::ChoiceDamage(const Choice& choice) const {
+    switch (choice.kind) {
+        case Choice::Kind::WEAPON:
+            return mLoadout.weapons[choice.weapon].damage;
+        case Choice::Kind::BOW:
+            return 15;
+        default:
+            return BasicAttackDamage();
+    }
+}
+
+Event Battle::ChoiceEvent(const Choice& choice) const {
+    switch (choice.kind) {
+        case Choice::Kind::WEAPON:
+            return Event::SWORD;
+        case Choice::Kind::BOW:
+            return Event::BOW;
+        default:
+            return BasicAttackEvent();
+    }
+}
+
+std::vector<Battle::Tool> Battle::ToolChoices() const {
+    std::vector<Tool> tools;
+    if (mLoadout.bombs > 0) {
+        tools.push_back(Tool::BOMB);
+    }
+    if (mLoadout.bombchus > 0) {
+        tools.push_back(Tool::BOMBCHU);
+    }
+    if (mLoadout.nuts > 0) {
+        tools.push_back(Tool::NUT);
+    }
+    if (mLoadout.boomerang) {
+        tools.push_back(Tool::BOOMERANG);
+    }
+    if (mLoadout.hookshot) {
+        tools.push_back(Tool::HOOKSHOT);
+    }
+    return tools;
+}
+
+bool Battle::ToolUsable(Tool tool) const {
+    switch (tool) {
+        case Tool::BOOMERANG:
+            return mBody.Has(ARM_LEFT);
+        case Tool::HOOKSHOT:
+            return mBody.Has(ARM_RIGHT);
+        default:
+            return mBody.ArmCount() > 0;
+    }
+}
+
+std::string Battle::ToolName(Tool tool) const {
+    switch (tool) {
+        case Tool::BOMB:
+            return "Bombs (" + std::to_string(mLoadout.bombs) + ")";
+        case Tool::BOMBCHU:
+            return "Bombchus (" + std::to_string(mLoadout.bombchus) + ")";
+        case Tool::NUT:
+            return "Deku Nuts (" + std::to_string(mLoadout.nuts) + ")";
+        case Tool::BOOMERANG:
+            return "Boomerang (left arm)";
+        default:
+            return "Hookshot (right arm)";
+    }
 }
 
 int Battle::HitChance(Target target) const {
@@ -153,12 +273,35 @@ int Battle::DodgeWindow() const {
 
 std::vector<Option> Battle::Options() const {
     if (mPhase == Phase::MENU) {
+        std::vector<Choice> choices = AttackChoices();
+        std::string attack = choices.size() == 1 ? "Attack (" + ChoiceName(choices[0]) + ")" : "Attack";
         return {
-            { "Attack (" + BasicAttackName() + ")", true },
+            { attack, true },
             { "Guard", mBody.Has(ARM_RIGHT) },
             { "Skills (" + std::to_string(mCharges) + ")", mCharges > 0 },
+            { "Tools", !ToolChoices().empty() },
             { "Flee", mBody.LegCount() > 0 },
         };
+    }
+    if (mPhase == Phase::ATTACK_MENU) {
+        std::vector<Option> options;
+        for (const Choice& choice : AttackChoices()) {
+            std::string label = ChoiceName(choice);
+            if (choice.kind == Choice::Kind::BOW) {
+                label = "Bow (" + std::to_string(mLoadout.arrows) + " arrows)";
+            } else if (choice.kind == Choice::Kind::WEAPON && mLoadout.weapons[choice.weapon].usesSticks) {
+                label += " (" + std::to_string(mLoadout.sticks) + ")";
+            }
+            options.push_back({ label, ChoiceUsable(choice) });
+        }
+        return options;
+    }
+    if (mPhase == Phase::TOOL_MENU) {
+        std::vector<Option> options;
+        for (Tool tool : ToolChoices()) {
+            options.push_back({ ToolName(tool), ToolUsable(tool) });
+        }
+        return options;
     }
     if (mPhase == Phase::SKILL_MENU) {
         return {
@@ -190,6 +333,10 @@ std::vector<Option> Battle::Options() const {
 
 std::string Battle::DamageFoe(Foe& foe, Target target, int amount) {
     std::string note;
+    if (foe.pulledIn) {
+        foe.pulledIn = false;
+        amount *= 2;
+    }
 
     switch (target) {
         case Target::BODY:
@@ -244,18 +391,39 @@ void Battle::ResolveAction(StepResult& result) {
     }
 
     switch (mAction) {
-        case Action::ATTACK:
-            result.sound = Sound::SWING;
-            result.event = BasicAttackEvent();
+        case Action::ATTACK: {
+            // A limb the choice needed may have been lost to a foe that moved first
+            if (!ChoiceUsable(mChoice) || (mChoice.kind == Choice::Kind::WEAPON && !mBody.Has(ARM_LEFT))) {
+                mChoice = { Choice::Kind::UNARMED };
+            }
+            bool bow = mChoice.kind == Choice::Kind::BOW;
+            std::string name = ChoiceName(mChoice);
+            result.sound = bow ? Sound::ARROW : Sound::SWING;
+            result.event = ChoiceEvent(mChoice);
             result.foe = mFoe;
+            if (bow) {
+                mLoadout.arrows--;
+            }
             if (mRoll(100) < HitChance(mTarget)) {
-                std::string note = DamageFoe(mFoes[mFoe], mTarget, BasicAttackDamage());
-                mMessage = "Your " + BasicAttackName() + " hits." + note;
+                std::string note = DamageFoe(mFoes[mFoe], mTarget, ChoiceDamage(mChoice));
+                mMessage = "Your " + name + " hits." + note;
                 result.sound = Sound::HIT;
+                if (mChoice.kind == Choice::Kind::WEAPON) {
+                    const Weapon& weapon = mLoadout.weapons[mChoice.weapon];
+                    if (weapon.usesSticks && mRoll(100) < weapon.breakPercent) {
+                        mLoadout.sticks--;
+                        mMessage += " The " + weapon.name + " snaps!";
+                        result.sound = Sound::BREAK;
+                    }
+                }
             } else {
-                mMessage = "Your " + BasicAttackName() + " misses.";
+                mMessage = "Your " + name + " misses.";
             }
             break;
+        }
+        case Action::TOOL:
+            ResolveTool(result);
+            return;
         case Action::GUARD:
             mMessage = "You raise your shield.";
             result.sound = Sound::CONFIRM;
@@ -276,6 +444,68 @@ void Battle::ResolveAction(StepResult& result) {
             result.event = Event::FLEE;
             mMessage = mFled ? "You get away." : "You fail to get away.";
             result.sound = mFled ? Sound::CONFIRM : Sound::DENIED;
+            break;
+    }
+    ShowResult(Phase::ACTION_RESULT);
+}
+
+void Battle::ResolveTool(StepResult& result) {
+    Foe& foe = mFoes[mFoe];
+    result.foe = mFoe;
+
+    if (!ToolUsable(mTool)) {
+        mMessage = "You can no longer do that.";
+        ShowResult(Phase::ACTION_RESULT);
+        return;
+    }
+
+    switch (mTool) {
+        case Tool::BOMB: {
+            mLoadout.bombs--;
+            mMessage = "The bomb blasts them all.";
+            for (Foe& target : mFoes) {
+                if (target.Alive()) {
+                    mMessage += DamageFoe(target, Target::BODY, 25);
+                }
+            }
+            result.sound = Sound::EXPLODE;
+            result.event = Event::BOMB;
+            result.foe = -1;
+            break;
+        }
+        case Tool::BOMBCHU:
+            mLoadout.bombchus--;
+            mMessage = "The Bombchu finds " + foe.name + "." + DamageFoe(foe, Target::BODY, 40);
+            result.sound = Sound::EXPLODE;
+            result.event = Event::BOMBCHU;
+            break;
+        case Tool::NUT:
+            mLoadout.nuts--;
+            mMessage = "A blinding flash! They reel.";
+            for (Foe& target : mFoes) {
+                target.acted = true;
+            }
+            result.sound = Sound::FLASH;
+            result.event = Event::NUT;
+            result.foe = -1;
+            break;
+        case Tool::BOOMERANG:
+            mMessage = "The boomerang stuns " + foe.name + "." + DamageFoe(foe, Target::BODY, 6);
+            foe.acted = true;
+            result.sound = Sound::THROW;
+            result.event = Event::BOOMERANG;
+            break;
+        case Tool::HOOKSHOT:
+            result.sound = Sound::CHAIN;
+            if (foe.stats.large) {
+                mMessage = foe.name + " is too heavy. The chain drags YOU in, wide open!";
+                mExposed = mFoe;
+                result.event = Event::PULLED;
+            } else {
+                mMessage = "You drag " + foe.name + " in close. Your next hit on it lands twice as hard.";
+                foe.pulledIn = true;
+                result.event = Event::HOOKSHOT;
+            }
             break;
     }
     ShowResult(Phase::ACTION_RESULT);
@@ -378,6 +608,8 @@ StepResult Battle::Step(const Input& input) {
     switch (mPhase) {
         case Phase::MENU:
         case Phase::SKILL_MENU:
+        case Phase::ATTACK_MENU:
+        case Phase::TOOL_MENU:
         case Phase::ENEMY_SELECT:
         case Phase::TARGET: {
             std::vector<Option> options = Options();
@@ -399,17 +631,34 @@ StepResult Battle::Step(const Input& input) {
                 if (mPhase == Phase::MENU) {
                     if (mCursor == 0) {
                         mAction = Action::ATTACK;
-                        ChooseFoe(result, -1);
+                        std::vector<Choice> choices = AttackChoices();
+                        if (choices.size() == 1) {
+                            mChoice = choices[0];
+                            ChooseFoe(result, -1);
+                        } else {
+                            mPhase = Phase::ATTACK_MENU;
+                            mCursor = 0;
+                        }
                     } else if (mCursor == 1) {
                         mAction = Action::GUARD;
                         Commit(result);
                     } else if (mCursor == 2) {
                         mPhase = Phase::SKILL_MENU;
                         mCursor = 0;
+                    } else if (mCursor == 3) {
+                        mPhase = Phase::TOOL_MENU;
+                        mCursor = 0;
                     } else {
                         mAction = Action::FLEE;
                         Commit(result);
                     }
+                } else if (mPhase == Phase::ATTACK_MENU) {
+                    mChoice = AttackChoices()[mCursor];
+                    ChooseFoe(result, -1);
+                } else if (mPhase == Phase::TOOL_MENU) {
+                    mAction = Action::TOOL;
+                    mTool = ToolChoices()[mCursor];
+                    ChooseFoe(result, -1);
                 } else if (mPhase == Phase::SKILL_MENU) {
                     mAction = mCursor == 0 ? Action::JUMP_SLASH : Action::SHIELD_BASH;
                     ChooseFoe(result, -1);
@@ -500,18 +749,20 @@ StepResult Battle::Step(const Input& input) {
 // Picks who to act on, asking only when there is more than one
 void Battle::ChooseFoe(StepResult& result, int foe) {
     std::vector<int> living = LivingFoes();
-    if (foe < 0 && living.size() > 1) {
+    // Bombs and nuts hit everyone
+    bool everyone = mAction == Action::TOOL && (mTool == Tool::BOMB || mTool == Tool::NUT);
+    if (foe < 0 && living.size() > 1 && !everyone) {
         mPhase = Phase::ENEMY_SELECT;
         mCursor = 0;
         return;
     }
 
     mFoe = foe < 0 ? living[0] : foe;
-    if (mAction == Action::SHIELD_BASH) {
-        Commit(result);
-    } else {
+    if (mAction == Action::ATTACK || mAction == Action::JUMP_SLASH) {
         mPhase = Phase::TARGET;
         mCursor = 0;
+    } else {
+        Commit(result);
     }
 }
 

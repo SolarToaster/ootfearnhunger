@@ -27,6 +27,7 @@ namespace FearHunger {
 constexpr size_t MAX_FOES = 3;
 
 static Body sBody;
+static Loadout sLoadout;
 static std::unique_ptr<Battle> sBattle;
 static bool sEnabled = true;
 static int sCooldown = 0;
@@ -75,6 +76,24 @@ static void PlaySound(Sound sound) {
         case Sound::OPEN:
             Sfx_PlaySfxCentered(NA_SE_SY_WIN_OPEN);
             break;
+        case Sound::ARROW:
+            Sfx_PlaySfxCentered(NA_SE_IT_ARROW_SHOT);
+            break;
+        case Sound::EXPLODE:
+            Sfx_PlaySfxCentered(NA_SE_IT_BOMB_IGNIT);
+            break;
+        case Sound::BREAK:
+            Sfx_PlaySfxCentered(NA_SE_IT_WOODSTICK_BROKEN);
+            break;
+        case Sound::FLASH:
+            Sfx_PlaySfxCentered(NA_SE_IT_DEKU);
+            break;
+        case Sound::THROW:
+            Sfx_PlaySfxCentered(NA_SE_IT_BOOMERANG_THROW);
+            break;
+        case Sound::CHAIN:
+            Sfx_PlaySfxCentered(NA_SE_IT_HOOKSHOT_CHAIN);
+            break;
         case Sound::NONE:
             break;
     }
@@ -121,6 +140,53 @@ static std::vector<Actor*> EnemiesNear(Player* player) {
     return nearby;
 }
 
+static bool Owns(s32 item) {
+    return INV_CONTENT(item) == item;
+}
+
+// Everything in Link's inventory that is any use in a fight, the equipped sword first
+static Loadout BuildLoadout() {
+    Loadout loadout;
+    std::vector<std::pair<s32, Weapon>> swords;
+
+    if (CHECK_OWNED_EQUIP(EQUIP_TYPE_SWORD, EQUIP_INV_SWORD_KOKIRI)) {
+        swords.push_back({ ITEM_SWORD_KOKIRI, { "Kokiri Sword", 15 } });
+    }
+    if (CHECK_OWNED_EQUIP(EQUIP_TYPE_SWORD, EQUIP_INV_SWORD_MASTER)) {
+        swords.push_back({ ITEM_SWORD_MASTER, { "Master Sword", 22 } });
+    }
+    if (CHECK_OWNED_EQUIP(EQUIP_TYPE_SWORD, EQUIP_INV_SWORD_BIGGORON) && gSaveContext.swordHealth > 0) {
+        swords.push_back({ ITEM_SWORD_BGS, gSaveContext.bgsFlag ? Weapon{ "Biggoron Sword", 32, 0, false, true }
+                                                                : Weapon{ "Giant's Knife", 28, 0, false, true } });
+    }
+    std::stable_partition(swords.begin(), swords.end(), [](const auto& sword) { return sword.first == B_BTN_ITEM; });
+    for (const auto& sword : swords) {
+        loadout.weapons.push_back(sword.second);
+    }
+
+    if (Owns(ITEM_STICK) && AMMO(ITEM_STICK) > 0) {
+        loadout.weapons.push_back({ "Deku Stick", 12, 12, true });
+        loadout.sticks = AMMO(ITEM_STICK);
+    }
+    loadout.bow = Owns(ITEM_BOW);
+    loadout.arrows = loadout.bow ? AMMO(ITEM_BOW) : 0;
+    loadout.bombs = Owns(ITEM_BOMB) ? AMMO(ITEM_BOMB) : 0;
+    loadout.bombchus = Owns(ITEM_BOMBCHU) ? AMMO(ITEM_BOMBCHU) : 0;
+    loadout.nuts = Owns(ITEM_NUT) ? AMMO(ITEM_NUT) : 0;
+    loadout.boomerang = Owns(ITEM_BOOMERANG);
+    loadout.hookshot = INV_CONTENT(ITEM_HOOKSHOT) == ITEM_HOOKSHOT || INV_CONTENT(ITEM_HOOKSHOT) == ITEM_LONGSHOT;
+    return loadout;
+}
+
+// Arrows, sticks, bombs and nuts used in the fight come out of the inventory
+static void SpendAmmo(const Loadout& before) {
+    Inventory_ChangeAmmo(ITEM_BOW, sLoadout.arrows - before.arrows);
+    Inventory_ChangeAmmo(ITEM_STICK, sLoadout.sticks - before.sticks);
+    Inventory_ChangeAmmo(ITEM_BOMB, sLoadout.bombs - before.bombs);
+    Inventory_ChangeAmmo(ITEM_BOMBCHU, sLoadout.bombchus - before.bombchus);
+    Inventory_ChangeAmmo(ITEM_NUT, sLoadout.nuts - before.nuts);
+}
+
 static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
     for (Actor* actor : EnemiesNear(player)) {
         if (foes.size() < MAX_FOES && std::find(foes.begin(), foes.end(), actor) == foes.end() &&
@@ -139,8 +205,9 @@ static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
         }
     }
 
+    sLoadout = BuildLoadout();
     sBattle = std::make_unique<Battle>(
-        sBody, stats, [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; }, ambush);
+        sBody, sLoadout, stats, [](int n) { return static_cast<int>(ShipUtils::RandomDouble() * n) % n; }, ambush);
     // Still holding forward from running must not move the cursor
     sStickHeld = StickDirection(&gPlayState->state.input[0]);
     player->linearVelocity = 0.0f;
@@ -210,8 +277,24 @@ static Input ReadInput(const ::Input* pad) {
     return input;
 }
 
-static bool IsMeleeEvent(Event event) {
-    return event == Event::SWORD || event == Event::SHIELD_STRIKE || event == Event::KICK || event == Event::HEADBUTT;
+// How long after the move starts the blow lands
+static int HitDelay(Event event) {
+    switch (event) {
+        case Event::SWORD:
+        case Event::PUNCH:
+        case Event::SHIELD_STRIKE:
+        case Event::KICK:
+        case Event::HEADBUTT:
+        case Event::BOOMERANG:
+            return 10;
+        case Event::BOW:
+            return 8;
+        case Event::BOMB:
+        case Event::BOMBCHU:
+            return 16;
+        default:
+            return 0;
+    }
 }
 
 static void RunBattle(Player* player) {
@@ -220,18 +303,21 @@ static void RunBattle(Player* player) {
         before.push_back(foe.hp);
     }
 
+    Loadout ammoBefore = sLoadout;
     StepResult result = sBattle->Step(ReadInput(&gPlayState->state.input[0]));
     PlaySound(result.sound);
+    SpendAmmo(ammoBefore);
+    bool explosive = false;
     if (result.event != Event::NONE) {
         Arena::OnEvent(result.event, result.foe);
-        // A plain attack lands once Link reaches the foe; skills and counters land on the spot
-        sHitDelay = IsMeleeEvent(result.event) ? 10 : 0;
+        sHitDelay = HitDelay(result.event);
+        explosive = result.event == Event::BOMB || result.event == Event::BOMBCHU;
     }
 
     for (int i = 0; i < static_cast<int>(before.size()); i++) {
         const Foe& foe = sBattle->Foes()[i];
         if (foe.hp < before[i]) {
-            Arena::HitFoe(i, !foe.Alive(), sHitDelay);
+            Arena::HitFoe(i, !foe.Alive(), sHitDelay, explosive);
         }
     }
 
@@ -242,6 +328,9 @@ static void RunBattle(Player* player) {
         Arena::UpdateDefend(-1, 0, 0);
     }
     Arena::SetGuarding(sBattle->IsGuarding());
+    if (phase == Phase::MENU) {
+        Arena::ReleasePull();
+    }
     if (phase == Phase::TARGET) {
         Arena::SetGlow(sBattle->SelectedFoe(), sBattle->Cursor());
     } else {

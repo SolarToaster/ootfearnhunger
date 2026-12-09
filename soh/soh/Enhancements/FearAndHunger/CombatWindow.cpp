@@ -178,7 +178,8 @@ static void DrawBattle(const Battle& battle, float scale) {
 
     Phase phase = battle.GetPhase();
 
-    if (phase == Phase::MENU || phase == Phase::SKILL_MENU || phase == Phase::ENEMY_SELECT || phase == Phase::TARGET) {
+    if (phase == Phase::MENU || phase == Phase::ATTACK_MENU || phase == Phase::SKILL_MENU ||
+        phase == Phase::TOOL_MENU || phase == Phase::ENEMY_SELECT || phase == Phase::TARGET) {
         for (int i = 0; i < (int)battle.Foes().size(); i++) {
             if (battle.Foes()[i].Alive()) {
                 DrawIntent(battle, i);

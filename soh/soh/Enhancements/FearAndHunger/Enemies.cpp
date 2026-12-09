@@ -114,7 +114,7 @@ static void RegisterVanillaEnemies() {
     def.params = ENZF_TYPE_LIZALFOS_MINIBOSS_B;
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20 }, Music::NORMAL, offsetof(EnMb, skelAnime) };
+    def = { ACTOR_EN_MB, ANY_PARAMS, { "Moblin", 90, 12, 20, true }, Music::NORMAL, offsetof(EnMb, skelAnime) };
     def.idleAnim = gEnMbSpearStandStillAnim;
     def.attackAnim = gEnMbSpearChargeAnim;
     // Moblin limbs: 7 head, 9 to 13 left arm and weapon, 20 to 28 legs
@@ -123,7 +123,7 @@ static void RegisterVanillaEnemies() {
     def.legs = { { 20, 21, 22, 23, 24, 25, 26, 27, 28 } };
     RegisterEnemy(def);
     def.params = 0;
-    def.stats = { "Club Moblin", 140, 20, 40 };
+    def.stats = { "Club Moblin", 140, 20, 40, true };
     def.idleAnim = gEnMbClubStandStillClubDownAnim;
     def.attackAnim = gEnMbClubStrikeDownAnim;
     def.hitFrame = 6.0f;
@@ -143,7 +143,7 @@ static void RegisterVanillaEnemies() {
                    gGibdoRightShinDL, gGibdoRightFootDL } };
     RegisterEnemy(def);
 
-    def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50 }, Music::BOSS, offsetof(EnIk, skelAnime) };
+    def = { ACTOR_EN_IK, ANY_PARAMS, { "Iron Knuckle", 160, 24, 50, true }, Music::BOSS, offsetof(EnIk, skelAnime) };
     def.idleAnim = object_ik_Anim_00DD50;
     def.idleSpeed = 0.0f;
     def.attackAnim = gIronKnuckleVerticalAttackAnim;

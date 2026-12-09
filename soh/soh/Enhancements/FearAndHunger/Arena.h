@@ -30,6 +30,8 @@ void SetGuarding(bool guarding);
 // Lights up one part of a foe (a Part), or the whole foe with -1; foe -1 for none
 void SetGlow(int foe, int part);
 // Flashes the foe after delay frames, when the blow lands, and removes it if it died
-void HitFoe(int foe, bool killed, int delay);
+void HitFoe(int foe, bool killed, int delay, bool explosive = false);
+// Lets go of Link after a hookshot dragged him to a foe
+void ReleasePull();
 
 } // namespace FearHunger::Arena
