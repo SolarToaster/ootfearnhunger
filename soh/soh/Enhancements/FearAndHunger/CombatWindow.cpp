@@ -1,9 +1,15 @@
+// The battle screen: party on the left, enemies on the right, commands bottom left,
+// the timing minigame and dialogue in the middle, and the battle log bottom right.
+// Each panel uses an image from a mod if one exists at its path, and a plain style otherwise.
 #include <cmath>
 #include <string>
+#include <unordered_map>
 
 #include <fast/Fast3dGui.h>
 #include <imgui.h>
 #include <ship/Context.h>
+#include <ship/resource/ResourceManager.h>
+#include <ship/resource/archive/ArchiveManager.h>
 
 #include "Combat.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
@@ -18,12 +24,20 @@ extern PlayState* gPlayState;
 
 namespace FearHunger {
 
-static const ImVec4 sRed = ImVec4(1.0f, 0.35f, 0.3f, 1.0f);
+static const ImVec4 sRed = ImVec4(1.0f, 0.3f, 0.25f, 1.0f);
+static const ImVec4 sGreen = ImVec4(0.3f, 1.0f, 0.4f, 1.0f);
 static const ImVec4 sGold = ImVec4(1.0f, 0.85f, 0.3f, 1.0f);
 static const ImVec4 sGrey = ImVec4(0.55f, 0.55f, 0.6f, 1.0f);
 static const ImVec4 sWhite = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+static const ImU32 sAColor = IM_COL32(90, 90, 255, 255);
+static const ImU32 sBColor = IM_COL32(40, 200, 60, 255);
 
-// The Select Item page without its title row, laid out as on the pause screen: three columns, four rows
+// Paths a mod can fill with its own panel art
+static const char* sCommandArt = "textures/fearhunger/battle_commands";
+static const char* sMinigameArt = "textures/fearhunger/battle_minigame";
+static const char* sDialogueArt = "textures/fearhunger/battle_dialogue";
+static const char* sLogArt = "textures/fearhunger/battle_log";
+
 static const char* sPageTiles[3][4] = {
     { gPauseSelectItem01Tex, gPauseSelectItem02Tex, gPauseSelectItem03Tex, gPauseSelectItem04Tex },
     { gPauseSelectItem11Tex, gPauseSelectItem12Tex, gPauseSelectItem13Tex, gPauseSelectItem14Tex },
@@ -32,8 +46,25 @@ static const char* sPageTiles[3][4] = {
 static const char* sCursorCorners[4] = { gPauseMenuCursorTopLeftTex, gPauseMenuCursorTopRightTex,
                                          gPauseMenuCursorBottomLeftTex, gPauseMenuCursorBottomRightTex };
 
+static float sScale = 1.0f;
+static ImVec2 sOrigin;
+
 static std::shared_ptr<Fast::Fast3dGui> Gui() {
     return std::dynamic_pointer_cast<Fast::Fast3dGui>(Ship::Context::GetRawInstance()->GetWindow()->GetGui());
+}
+
+static bool HasArt(const char* path) {
+    static std::unordered_map<std::string, bool> known;
+    auto found = known.find(path);
+    if (found != known.end()) {
+        return found->second;
+    }
+    bool exists = Ship::Context::GetRawInstance()->GetResourceManager()->GetArchiveManager()->HasFile(path);
+    if (exists) {
+        Gui()->LoadGuiTexture(path, path, "", ImVec4(1, 1, 1, 1));
+    }
+    known[path] = exists;
+    return exists;
 }
 
 static void LoadTextures() {
@@ -56,35 +87,48 @@ static void LoadTextures() {
     gui->LoadGuiTexture(gBBtnSymbolTex, gBBtnSymbolTex, "", ImVec4(1, 1, 1, 1));
 }
 
-// The page is tinted like the pause screen's item page: dark blue at the edges, lighter in the middle
-static void DrawPageBackground(ImDrawList* draw, ImVec2 min, ImVec2 max) {
+// Positions on a 1920 by 1080 screen, scaled to the real one
+static ImVec2 At(float x, float y) {
+    return ImVec2(sOrigin.x + x * sScale, sOrigin.y + y * sScale);
+}
+
+static void PageBackground(ImDrawList* draw, ImVec2 min, ImVec2 max) {
     auto gui = Gui();
     float tileW = (max.x - min.x) / 3.0f;
     float tileH = (max.y - min.y) / 4.0f;
 
-    draw->AddRectFilled(min, max, IM_COL32(5, 20, 35, 200), 6.0f);
+    draw->AddRectFilled(min, max, IM_COL32(5, 20, 35, 210), 6.0f * sScale);
     for (int row = 0; row < 4; row++) {
         float middle = 1.0f - fabsf((row + 0.5f) - 2.0f) / 2.0f;
-        ImU32 tint =
-            IM_COL32(10 + (int)(60 * middle) + 60, 50 + (int)(50 * middle) + 60, 80 + (int)(50 * middle) + 60, 235);
+        ImU32 tint = IM_COL32(70 + (int)(60 * middle), 110 + (int)(50 * middle), 140 + (int)(50 * middle), 235);
         for (int column = 0; column < 3; column++) {
             ImVec2 p0 = ImVec2(min.x + tileW * column, min.y + tileH * row);
-            ImVec2 p1 = ImVec2(p0.x + tileW, p0.y + tileH);
-            draw->AddImage(gui->GetTextureByName(sPageTiles[column][row]), p0, p1, ImVec2(0, 0), ImVec2(1, 1), tint);
+            draw->AddImage(gui->GetTextureByName(sPageTiles[column][row]), p0, ImVec2(p0.x + tileW, p0.y + tileH),
+                           ImVec2(0, 0), ImVec2(1, 1), tint);
         }
     }
 }
 
-// The pause screen's four-cornered cursor around the chosen line
-static void DrawCursor(ImVec2 min, ImVec2 max, float scale) {
+// A panel's art from a mod, or the given fallback
+static void Panel(ImDrawList* draw, const char* art, ImVec2 min, ImVec2 max, ImU32 fill, bool page) {
+    if (HasArt(art)) {
+        draw->AddImage(Gui()->GetTextureByName(art), min, max);
+    } else if (page) {
+        PageBackground(draw, min, max);
+    } else {
+        draw->AddRectFilled(min, max, fill, 6.0f * sScale);
+        draw->AddRect(min, max, IM_COL32(200, 210, 230, 120), 6.0f * sScale, 0, 2.0f * sScale);
+    }
+}
+
+static void DrawCursor(ImDrawList* draw, ImVec2 min, ImVec2 max) {
     auto gui = Gui();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    float size = 12.0f * scale;
+    float size = 14.0f * sScale;
     float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 6.0f);
     ImU32 tint = IM_COL32(255, 255, (int)(150 + 105 * pulse), 255);
 
-    min = ImVec2(min.x - 6.0f * scale, min.y - 3.0f * scale);
-    max = ImVec2(max.x + 6.0f * scale, max.y + 3.0f * scale);
+    min = ImVec2(min.x - 8.0f * sScale, min.y - 4.0f * sScale);
+    max = ImVec2(max.x + 8.0f * sScale, max.y + 4.0f * sScale);
     ImVec2 corners[4] = { min, ImVec2(max.x - size, min.y), ImVec2(min.x, max.y - size),
                           ImVec2(max.x - size, max.y - size) };
     for (int i = 0; i < 4; i++) {
@@ -93,62 +137,52 @@ static void DrawCursor(ImVec2 min, ImVec2 max, float scale) {
     }
 }
 
-static void ButtonIcon(const char* texture, ImU32 color, float scale) {
+static void TextAt(ImVec2 pos, const ImVec4& color, const std::string& text) {
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::TextColored(color, "%s", text.c_str());
+}
+
+static void WrappedTextAt(ImVec2 pos, float width, const ImVec4& color, const std::string& text) {
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextColored(color, "%s", text.c_str());
+    ImGui::PopTextWrapPos();
+}
+
+static void ButtonHint(const char* texture, ImU32 color, const char* text) {
     float size = ImGui::GetTextLineHeight();
     ImVec2 pos = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddImage(Gui()->GetTextureByName(texture), pos, ImVec2(pos.x + size, pos.y + size),
                                          ImVec2(0, 0), ImVec2(1, 1), color);
     ImGui::Dummy(ImVec2(size, size));
-    ImGui::SameLine(0.0f, 4.0f * scale);
-}
-
-static void Hint(const char* texture, ImU32 color, const char* text, float scale) {
-    ButtonIcon(texture, color, scale);
+    ImGui::SameLine(0.0f, 6.0f * sScale);
     ImGui::TextColored(sWhite, "%s", text);
-    ImGui::SameLine(0.0f, 14.0f * scale);
+    ImGui::SameLine(0.0f, 20.0f * sScale);
 }
 
-static const ImU32 sAColor = IM_COL32(90, 90, 255, 255);
-static const ImU32 sBColor = IM_COL32(40, 200, 60, 255);
+static std::string LinkStatus() {
+    int hearts = gSaveContext.health / 16;
+    int quarters = (gSaveContext.health % 16) / 4;
+    std::string text = "Link  HP " + std::to_string(hearts) + (quarters ? "." + std::to_string(quarters * 25) : "") +
+                       "/" + std::to_string(gSaveContext.healthCapacity / 16);
+    if (gSaveContext.magicLevel > 0) {
+        text += "  MP " + std::to_string(gSaveContext.magic) + "/" + std::to_string(gSaveContext.magicCapacity);
+    }
+    return text;
+}
 
-static void DrawLimbs(const Body& body) {
+static void DrawParty(const Body& body) {
     static const char* names[] = { "L.Arm", "R.Arm", "L.Leg", "R.Leg" };
 
+    TextAt(At(24, 255), sGreen, LinkStatus());
     for (int i = 0; i < LIMB_COUNT; i++) {
-        if (i > 0) {
-            ImGui::SameLine(0.0f, 16.0f);
-        }
+        ImVec2 pos = At(44 + (i % 2) * 190, 300 + (i / 2) * 40);
         if (body.Has(i)) {
-            ImGui::TextColored(body.hp[i] < 50 ? sGold : sWhite, "%s %d", names[i], body.hp[i]);
+            TextAt(pos, body.hp[i] < 50 ? sGold : sWhite, std::string(names[i]) + " " + std::to_string(body.hp[i]));
         } else {
-            ImGui::TextColored(sRed, "%s LOST", names[i]);
+            TextAt(pos, sRed, std::string(names[i]) + " LOST");
         }
     }
-}
-
-// The zones start one frame early so that pressing as the marker enters them counts
-static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow, float scale) {
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImVec2 size = ImVec2(360.0f * scale, 22.0f * scale);
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    float impact = (float)battle.Impact();
-
-    auto zone = [&](int window, ImU32 color) {
-        if (window > 0) {
-            float start = pos.x + size.x * (impact - window) / impact;
-            draw->AddRectFilled(ImVec2(start, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), color);
-        }
-    };
-
-    draw->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(20, 30, 45, 255), 3.0f);
-    zone(dodgeWindow, IM_COL32(40, 100, 190, 255));
-    zone(parryWindow, IM_COL32(210, 160, 30, 255));
-    draw->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(200, 210, 230, 255), 3.0f);
-
-    float marker = pos.x + size.x * battle.Timer() / impact;
-    draw->AddRectFilled(ImVec2(marker - 2.0f * scale, pos.y), ImVec2(marker + 2.0f * scale, pos.y + size.y),
-                        battle.HasPressed() ? IM_COL32(120, 120, 120, 255) : IM_COL32(255, 255, 255, 255));
-    ImGui::Dummy(size);
 }
 
 static void DrawFoes(const Battle& battle) {
@@ -156,69 +190,173 @@ static void DrawFoes(const Battle& battle) {
 
     for (int i = 0; i < (int)foes.size(); i++) {
         const Foe& foe = foes[i];
-        if (!foe.Alive()) {
-            ImGui::TextColored(sGrey, "%s  dead", foe.name.c_str());
-            continue;
+        std::string text =
+            foe.name + "  HP " + std::to_string(std::max(foe.hp, 0)) + "/" + std::to_string(foe.stats.hp);
+        if (foe.WeaponBroken()) {
+            text += "  [disarmed]";
         }
-        ImGui::TextColored(i == battle.SelectedFoe() ? sGold : sWhite, "%s  HP %d%s%s", foe.name.c_str(), foe.hp,
-                           foe.WeaponBroken() ? "  [weapon arm gone]" : "", foe.LegsBroken() ? "  [crippled]" : "");
+        if (foe.LegsBroken()) {
+            text += "  [crippled]";
+        }
+        ImVec4 color = !foe.Alive() ? sGrey : (i == battle.SelectedFoe() ? sGold : sRed);
+        ImVec2 size = ImGui::CalcTextSize(text.c_str());
+        TextAt(ImVec2(At(1905, 0).x - size.x, At(0, 40 + i * 120.0f).y), color, text);
     }
 }
 
-static void DrawIntent(const Battle& battle, int foe) {
-    ImGui::TextColored(battle.Foes()[foe].severing ? sRed : sGold, "%s", battle.Intent(foe).c_str());
+static const char* MenuTitle(Phase phase) {
+    switch (phase) {
+        case Phase::ATTACK_MENU:
+            return "Attack";
+        case Phase::ARROW_MENU:
+            return "Bow";
+        case Phase::SKILL_MENU:
+            return "Skills";
+        case Phase::MAGIC_MENU:
+            return "Magic";
+        case Phase::ITEM_MENU:
+            return "Items";
+        case Phase::TOOL_MENU:
+            return "Tools";
+        case Phase::ENEMY_SELECT:
+            return "Which enemy?";
+        case Phase::TARGET:
+            return "Aim at";
+        default:
+            return nullptr;
+    }
 }
 
-static void DrawBattle(const Battle& battle, float scale) {
-    const Body& body = GetBody();
+static bool IsMenu(Phase phase) {
+    return phase == Phase::MENU || MenuTitle(phase) != nullptr;
+}
 
-    DrawFoes(battle);
-    DrawLimbs(body);
-    ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
+static void DrawCommands(ImDrawList* draw, const Battle& battle) {
+    Panel(draw, sCommandArt, At(15, 708), At(567, 1063), IM_COL32(0, 60, 255, 230), true);
 
     Phase phase = battle.GetPhase();
+    if (!IsMenu(phase)) {
+        return;
+    }
 
-    if (phase == Phase::MENU || phase == Phase::ATTACK_MENU || phase == Phase::SKILL_MENU ||
-        phase == Phase::TOOL_MENU || phase == Phase::ENEMY_SELECT || phase == Phase::TARGET) {
-        for (int i = 0; i < (int)battle.Foes().size(); i++) {
-            if (battle.Foes()[i].Alive()) {
-                DrawIntent(battle, i);
-            }
-        }
-        ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
+    float y = 760;
+    const char* title = MenuTitle(phase);
+    if (title != nullptr) {
+        TextAt(At(69, y), sGold, title);
+        y += 44;
+    }
 
-        std::vector<Option> options = battle.Options();
-        for (int i = 0; i < (int)options.size(); i++) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14.0f * scale);
-            ImGui::TextColored(options[i].enabled ? sWhite : sGrey, "%s", options[i].label.c_str());
-            if (i == battle.Cursor()) {
-                DrawCursor(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), scale);
-            }
+    std::vector<Option> options = battle.Options();
+    // Long lists scroll to keep the cursor in view
+    int visible = title != nullptr ? 4 : 5;
+    int first = std::max(0, std::min(battle.Cursor() - visible + 1, (int)options.size() - visible));
+    for (int i = first; i < (int)options.size() && i < first + visible; i++) {
+        ImGui::SetCursorScreenPos(At(80, y));
+        ImGui::TextColored(options[i].enabled ? sWhite : sGrey, "%s", options[i].label.c_str());
+        if (i == battle.Cursor()) {
+            DrawCursor(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         }
-        ImGui::Dummy(ImVec2(0.0f, 4.0f * scale));
-        Hint(gABtnSymbolTex, sAColor, "Select", scale);
-        if (phase != Phase::MENU) {
-            Hint(gBBtnSymbolTex, sBColor, "Back", scale);
+        y += 41;
+    }
+
+    ImGui::SetCursorScreenPos(At(69, 1000));
+    ButtonHint(gABtnSymbolTex, sAColor, "Select");
+    if (phase != Phase::MENU) {
+        ButtonHint(gBBtnSymbolTex, sBColor, "Back");
+    }
+}
+
+// The zones start one frame early so that pressing as the marker enters them counts
+static void DrawTimingBar(const Battle& battle, int dodgeWindow, int parryWindow) {
+    ImVec2 pos = At(700, 760);
+    ImVec2 end = At(1390, 800);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    float width = end.x - pos.x;
+    float impact = (float)battle.Impact();
+
+    auto zone = [&](int window, ImU32 color) {
+        if (window > 0) {
+            float start = pos.x + width * (impact - window) / impact;
+            draw->AddRectFilled(ImVec2(start, pos.y), end, color);
         }
-        ImGui::NewLine();
-    } else if (phase == Phase::DEFEND) {
-        DrawIntent(battle, battle.Attacker());
+    };
+
+    draw->AddRectFilled(pos, end, IM_COL32(20, 30, 45, 255), 3.0f);
+    zone(dodgeWindow, IM_COL32(40, 100, 190, 255));
+    zone(parryWindow, IM_COL32(210, 160, 30, 255));
+    draw->AddRect(pos, end, IM_COL32(200, 210, 230, 255), 3.0f);
+
+    float marker = pos.x + width * battle.Timer() / impact;
+    draw->AddRectFilled(ImVec2(marker - 3.0f * sScale, pos.y), ImVec2(marker + 3.0f * sScale, end.y),
+                        battle.HasPressed() ? IM_COL32(120, 120, 120, 255) : IM_COL32(255, 255, 255, 255));
+}
+
+static void DrawMinigame(ImDrawList* draw, const Battle& battle) {
+    Phase phase = battle.GetPhase();
+    if (phase != Phase::DEFEND && phase != Phase::SKILL_TIMING) {
+        return;
+    }
+    const Body& body = GetBody();
+
+    Panel(draw, sMinigameArt, At(644, 587), At(1446, 906), IM_COL32(60, 15, 20, 220), false);
+
+    if (phase == Phase::DEFEND) {
+        const Foe& attacker = battle.Foes()[battle.Attacker()];
+        TextAt(At(670, 610), attacker.severing ? sRed : sGold, attacker.severing ? "SEVERING STRIKE" : "Incoming!");
         DrawTimingBar(battle, body.LegCount() == 2 ? battle.DodgeWindow() : 0,
-                      body.Has(ARM_RIGHT) ? battle.ParryWindow() : 0, scale);
+                      body.Has(ARM_RIGHT) ? battle.ParryWindow() : 0);
+        ImGui::SetCursorScreenPos(At(700, 840));
         if (body.LegCount() == 2) {
-            Hint(gABtnSymbolTex, sAColor, "Dodge (blue)", scale);
+            ButtonHint(gABtnSymbolTex, sAColor, "Dodge (blue)");
         }
         if (body.Has(ARM_RIGHT)) {
-            Hint(gBBtnSymbolTex, sBColor, "Parry (gold)", scale);
+            ButtonHint(gBBtnSymbolTex, sBColor, "Parry (gold)");
         }
-        ImGui::NewLine();
-    } else if (phase == Phase::SKILL_TIMING) {
-        DrawTimingBar(battle, 0, battle.SkillWindow(), scale);
-        Hint(gABtnSymbolTex, sAColor, "in the gold zone!", scale);
-        ImGui::NewLine();
     } else {
-        ImGui::TextColored(sWhite, "%s", battle.Message().c_str());
+        TextAt(At(670, 610), sGold, "Skill");
+        DrawTimingBar(battle, 0, battle.SkillWindow());
+        ImGui::SetCursorScreenPos(At(700, 840));
+        ButtonHint(gABtnSymbolTex, sAColor, "in the gold zone!");
     }
+}
+
+static void DrawDialogue(ImDrawList* draw, const Battle& battle) {
+    Panel(draw, sDialogueArt, At(646, 920), At(1451, 1065), IM_COL32(0, 0, 0, 230), false);
+
+    Phase phase = battle.GetPhase();
+    float width = 760 * sScale;
+
+    if (IsMenu(phase)) {
+        // What every enemy is about to do
+        ImGui::SetWindowFontScale(1.1f * sScale);
+        float y = 930;
+        for (int i = 0; i < (int)battle.Foes().size(); i++) {
+            const Foe& foe = battle.Foes()[i];
+            if (foe.Alive()) {
+                TextAt(At(666, y), foe.severing ? sRed : sGold, battle.Intent(i));
+                y += 31;
+            }
+        }
+        ImGui::SetWindowFontScale(1.5f * sScale);
+    } else if (phase == Phase::DEFEND) {
+        int attacker = battle.Attacker();
+        WrappedTextAt(At(666, 940), width, battle.Foes()[attacker].severing ? sRed : sGold, battle.Intent(attacker));
+    } else {
+        WrappedTextAt(At(666, 940), width, sWhite, battle.Message());
+    }
+}
+
+static void DrawLog(ImDrawList* draw, const Battle& battle) {
+    Panel(draw, sLogArt, At(1545, 905), At(1920, 1080), IM_COL32(60, 60, 60, 220), false);
+
+    ImGui::SetWindowFontScale(1.0f * sScale);
+    const std::vector<std::string>& log = battle.Log();
+    float y = 915;
+    for (int i = std::max(0, (int)log.size() - 4); i < (int)log.size(); i++) {
+        WrappedTextAt(At(1555, y), 355 * sScale, i == (int)log.size() - 1 ? sWhite : sGrey, log[i]);
+        y = (ImGui::GetCursorScreenPos().y - sOrigin.y) / sScale + 2;
+    }
+    ImGui::SetWindowFontScale(1.5f * sScale);
 }
 
 void CombatWindow::Draw() {
@@ -241,31 +379,35 @@ void CombatWindow::Draw() {
     LoadTextures();
 
     ImGuiViewport* viewport = ImGui::GetMainViewport();
-    float scale = viewport->Size.y / 720.0f;
-    ImVec2 anchor = ImVec2(viewport->Pos.x + viewport->Size.x * 0.5f, viewport->Pos.y + viewport->Size.y * 0.97f);
+    // Fit the 16:9 layout inside the window
+    sScale = std::min(viewport->Size.x / 1920.0f, viewport->Size.y / 1080.0f);
+    sOrigin = ImVec2(viewport->Pos.x + (viewport->Size.x - 1920.0f * sScale) * 0.5f,
+                     viewport->Pos.y + (viewport->Size.y - 1080.0f * sScale) * 0.5f);
 
     ImGui::SetNextWindowViewport(viewport->ID);
-    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f * scale, 16.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::SetNextWindowPos(viewport->Pos);
+    ImGui::SetNextWindowSize(viewport->Size);
     ImGui::Begin("FearHungerCombat", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
-                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground);
-    ImGui::SetWindowFontScale(1.4f * scale);
-
-    ImVec2 min = ImGui::GetWindowPos();
-    ImVec2 size = ImGui::GetWindowSize();
-    DrawPageBackground(ImGui::GetWindowDrawList(), min, ImVec2(min.x + size.x, min.y + size.y));
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                     ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBackground |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::SetWindowFontScale(1.5f * sScale);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
 
     if (battle != nullptr) {
-        DrawBattle(*battle, scale);
+        DrawParty(body);
+        DrawFoes(*battle);
+        DrawCommands(draw, *battle);
+        DrawMinigame(draw, *battle);
+        DrawDialogue(draw, *battle);
+        DrawLog(draw, *battle);
     } else {
-        DrawLimbs(body);
+        // Outside a fight, only Link's damaged limbs show
+        DrawParty(body);
     }
 
     ImGui::End();
-    ImGui::PopStyleVar(2);
 }
 
 } // namespace FearHunger

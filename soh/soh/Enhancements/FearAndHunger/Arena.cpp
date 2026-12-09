@@ -97,6 +97,7 @@ static int sGlowFoe = -1;
 static int sPulledTo = -1;
 static s32 sActingModelGroup = -1;
 static int sFlashTimer = 0;
+static Color_RGB8 sFlashColor = { 255, 255, 255 };
 static int sGlowPart = -1;
 
 // A point on the arena floor, measured from Link towards the enemies and to the right of the screen
@@ -569,6 +570,11 @@ void Reset(bool restore) {
     sStage = Stage::NONE;
 }
 
+static void Flash(u8 r, u8 g, u8 b) {
+    sFlashColor = { r, g, b };
+    sFlashTimer = 12;
+}
+
 void OnEvent(Event event, int foe) {
     if (!sInArena) {
         return;
@@ -588,7 +594,22 @@ void OnEvent(Event event, int foe) {
             break;
         case Event::NUT:
             PlayLinkOnce(gPlayerAnim_link_normal_throw, PLAYER_MODELGROUP_DEFAULT);
-            sFlashTimer = 12;
+            Flash(255, 255, 255);
+            break;
+        case Event::DINS_FIRE:
+            PlayLinkOnce(gPlayerAnim_link_magic_honoo1, PLAYER_MODELGROUP_DEFAULT);
+            Flash(255, 120, 40);
+            break;
+        case Event::NAYRUS_LOVE:
+            PlayLinkOnce(gPlayerAnim_link_magic_tamashii1, PLAYER_MODELGROUP_DEFAULT);
+            Flash(120, 160, 255);
+            break;
+        case Event::FARORES_WIND:
+            PlayLinkOnce(gPlayerAnim_link_magic_kaze1, PLAYER_MODELGROUP_DEFAULT);
+            Flash(80, 255, 120);
+            break;
+        case Event::DRINK:
+            PlayLinkOnce(gPlayerAnim_link_bottle_drink_demo_start, PLAYER_MODELGROUP_BOTTLE);
             break;
         case Event::BOOMERANG:
             PlayLinkOnce(gPlayerAnim_link_boom_throwR, PLAYER_MODELGROUP_BOOMERANG);
@@ -922,9 +943,9 @@ static void DarkenScene() {
     }
 }
 
-static Gfx* FillWhite(Gfx* gfx, int alpha) {
+static Gfx* FillFlash(Gfx* gfx, int alpha) {
     gfx = Gfx_SetupDL_57(gfx);
-    gDPSetPrimColor(gfx++, 0, 0, 255, 255, 255, std::clamp(alpha, 0, 255));
+    gDPSetPrimColor(gfx++, 0, 0, sFlashColor.r, sFlashColor.g, sFlashColor.b, std::clamp(alpha, 0, 255));
     gDPFillWideRectangle(gfx++, OTRGetRectDimensionFromLeftEdge(0), 0, OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH),
                          SCREEN_HEIGHT);
     return gfx;
@@ -935,7 +956,7 @@ static void DrawTransition() {
     if (sStage == Stage::FIGHT && sFlashTimer > 0) {
         GraphicsContext* gfxCtx = gPlayState->state.gfxCtx;
         OPEN_DISPS(gfxCtx);
-        OVERLAY_DISP = FillWhite(OVERLAY_DISP, sFlashTimer * 20);
+        OVERLAY_DISP = FillFlash(OVERLAY_DISP, sFlashTimer * 20);
         CLOSE_DISPS(gfxCtx);
     }
     if (sStage == Stage::NONE || sStage == Stage::FIGHT) {

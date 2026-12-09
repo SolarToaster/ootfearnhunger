@@ -43,6 +43,15 @@ struct Weapon {
     bool twoHanded = false;
 };
 
+enum class Drink { RED_POTION, GREEN_POTION, BLUE_POTION, MILK, HALF_MILK, FAIRY };
+
+struct Bottle {
+    Drink drink;
+    // Which of the game's bottle slots it came from
+    int slot;
+    bool empty = false;
+};
+
 // What Link carries into the fight. Counts go down as they are used
 struct Loadout {
     std::vector<Weapon> weapons;
@@ -54,6 +63,15 @@ struct Loadout {
     int nuts = 0;
     bool boomerang = false;
     bool hookshot = false;
+    int magic = 0;
+    int magicMax = 0;
+    bool fireArrows = false;
+    bool iceArrows = false;
+    bool lightArrows = false;
+    bool dinsFire = false;
+    bool nayrusLove = false;
+    bool faroresWind = false;
+    std::vector<Bottle> bottles;
 };
 
 struct Input {
@@ -66,7 +84,10 @@ struct Input {
 enum class Phase {
     MENU,
     ATTACK_MENU,
+    ARROW_MENU,
     SKILL_MENU,
+    MAGIC_MENU,
+    ITEM_MENU,
     TOOL_MENU,
     ENEMY_SELECT,
     TARGET,
@@ -115,6 +136,10 @@ enum class Event {
     NUT,
     BOOMERANG,
     HOOKSHOT,
+    DINS_FIRE,
+    NAYRUS_LOVE,
+    FARORES_WIND,
+    DRINK,
     // Link is dragged to a large foe by his own hookshot
     PULLED,
     FLEE,
@@ -130,6 +155,8 @@ struct StepResult {
     int damage = 0;
     Event event = Event::NONE;
     int foe = -1;
+    // Hearts restored, in the game's units (16 to a heart)
+    int heal = 0;
 };
 
 struct Option {
@@ -193,6 +220,10 @@ class Battle {
     const std::string& Message() const {
         return mMessage;
     }
+    // The most recent results, oldest first
+    const std::vector<std::string>& Log() const {
+        return mLog;
+    }
     int SkillCharges() const {
         return mCharges;
     }
@@ -213,7 +244,9 @@ class Battle {
     }
 
   private:
-    enum class Action { ATTACK, GUARD, JUMP_SLASH, SHIELD_BASH, TOOL, FLEE };
+    enum class Action { ATTACK, GUARD, JUMP_SLASH, SHIELD_BASH, TOOL, SPELL, DRINK, FLEE };
+    enum class Arrow { NORMAL, FIRE, ICE, LIGHT };
+    enum class Spell { DINS_FIRE, NAYRUS_LOVE, FARORES_WIND };
     enum class Tool { BOMB, BOMBCHU, NUT, BOOMERANG, HOOKSHOT };
     struct Choice {
         enum class Kind { WEAPON, UNARMED, BOW } kind;
@@ -233,6 +266,11 @@ class Battle {
     Target mTarget = Target::BODY;
     Choice mChoice = { Choice::Kind::UNARMED };
     Tool mTool = Tool::BOMB;
+    Arrow mArrow = Arrow::NORMAL;
+    Spell mSpell = Spell::DINS_FIRE;
+    int mBottle = 0;
+    bool mShielded = false;
+    std::vector<std::string> mLog;
     int mCursor = 0;
     int mFoe = 0;
     int mAttacker = -1;
@@ -269,6 +307,17 @@ class Battle {
     bool ToolUsable(Tool tool) const;
     std::string ToolName(Tool tool) const;
     void ResolveTool(StepResult& result);
+    std::vector<Arrow> ArrowChoices() const;
+    int ArrowCost(Arrow arrow) const;
+    std::string ArrowName(Arrow arrow) const;
+    std::vector<Spell> SpellChoices() const;
+    int SpellCost(Spell spell) const;
+    std::string SpellName(Spell spell) const;
+    void ResolveSpell(StepResult& result);
+    std::vector<int> BottleChoices() const;
+    std::string DrinkName(Drink drink) const;
+    void ResolveDrink(StepResult& result);
+    void ChooseBow(StepResult& result);
     std::string BasicAttackName() const;
     int BasicAttackDamage() const;
     Event BasicAttackEvent() const;

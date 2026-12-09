@@ -55,6 +55,7 @@ void Battle::StartTurn() {
     mAttacker = -1;
     mExposed = -1;
     mGuarding = false;
+    mShielded = false;
     mActionDone = false;
     mMessage.clear();
 
@@ -278,8 +279,8 @@ std::vector<Option> Battle::Options() const {
         return {
             { attack, true },
             { "Guard", mBody.Has(ARM_RIGHT) },
-            { "Skills (" + std::to_string(mCharges) + ")", mCharges > 0 },
-            { "Tools", !ToolChoices().empty() },
+            { "Skills (" + std::to_string(mCharges) + ")", mCharges > 0 || !SpellChoices().empty() },
+            { "Items", !ToolChoices().empty() || !BottleChoices().empty() },
             { "Flee", mBody.LegCount() > 0 },
         };
     }
@@ -305,9 +306,35 @@ std::vector<Option> Battle::Options() const {
     }
     if (mPhase == Phase::SKILL_MENU) {
         return {
-            { "Jump Slash (left arm, both legs)", mBody.Has(ARM_LEFT) && mBody.LegCount() == 2 },
-            { "Shield Bash (right arm)", mBody.Has(ARM_RIGHT) },
+            { "Jump Slash (left arm, both legs)", mCharges > 0 && mBody.Has(ARM_LEFT) && mBody.LegCount() == 2 },
+            { "Shield Bash (right arm)", mCharges > 0 && mBody.Has(ARM_RIGHT) },
+            { "Magic", !SpellChoices().empty() },
         };
+    }
+    if (mPhase == Phase::ARROW_MENU) {
+        std::vector<Option> options;
+        for (Arrow arrow : ArrowChoices()) {
+            options.push_back({ ArrowName(arrow), mLoadout.arrows > 0 && mLoadout.magic >= ArrowCost(arrow) });
+        }
+        return options;
+    }
+    if (mPhase == Phase::MAGIC_MENU) {
+        std::vector<Option> options;
+        for (Spell spell : SpellChoices()) {
+            options.push_back({ SpellName(spell), mLoadout.magic >= SpellCost(spell) });
+        }
+        return options;
+    }
+    if (mPhase == Phase::ITEM_MENU) {
+        std::vector<Option> options;
+        if (!ToolChoices().empty()) {
+            options.push_back({ "Tools", true });
+        }
+        for (int i : BottleChoices()) {
+            Drink drink = mLoadout.bottles[i].drink;
+            options.push_back({ DrinkName(drink), drink == Drink::FAIRY || mBody.ArmCount() > 0 });
+        }
+        return options;
     }
     if (mPhase == Phase::ENEMY_SELECT) {
         std::vector<Option> options;
@@ -371,6 +398,12 @@ std::string Battle::DamageFoe(Foe& foe, Target target, int amount) {
 void Battle::ShowResult(Phase phase) {
     mPhase = phase;
     mTimer = 0;
+    if (!mMessage.empty()) {
+        mLog.push_back(mMessage);
+        if (mLog.size() > 6) {
+            mLog.erase(mLog.begin());
+        }
+    }
 }
 
 void Battle::Commit(StepResult& result) {
@@ -401,11 +434,26 @@ void Battle::ResolveAction(StepResult& result) {
             result.sound = bow ? Sound::ARROW : Sound::SWING;
             result.event = ChoiceEvent(mChoice);
             result.foe = mFoe;
+            int damage = ChoiceDamage(mChoice);
             if (bow) {
                 mLoadout.arrows--;
+                mLoadout.magic -= ArrowCost(mArrow);
+                if (mArrow == Arrow::FIRE) {
+                    damage += 12;
+                    name = "fire arrow";
+                } else if (mArrow == Arrow::LIGHT) {
+                    damage *= 2;
+                    name = "light arrow";
+                } else if (mArrow == Arrow::ICE) {
+                    name = "ice arrow";
+                }
             }
             if (mRoll(100) < HitChance(mTarget)) {
-                std::string note = DamageFoe(mFoes[mFoe], mTarget, ChoiceDamage(mChoice));
+                std::string note = DamageFoe(mFoes[mFoe], mTarget, damage);
+                if (bow && mArrow == Arrow::ICE && mFoes[mFoe].Alive() && !mFoes[mFoe].acted) {
+                    mFoes[mFoe].acted = true;
+                    note += " It freezes solid.";
+                }
                 mMessage = "Your " + name + " hits." + note;
                 result.sound = Sound::HIT;
                 if (mChoice.kind == Choice::Kind::WEAPON) {
@@ -423,6 +471,12 @@ void Battle::ResolveAction(StepResult& result) {
         }
         case Action::TOOL:
             ResolveTool(result);
+            return;
+        case Action::SPELL:
+            ResolveSpell(result);
+            return;
+        case Action::DRINK:
+            ResolveDrink(result);
             return;
         case Action::GUARD:
             mMessage = "You raise your shield.";
@@ -511,6 +565,186 @@ void Battle::ResolveTool(StepResult& result) {
     ShowResult(Phase::ACTION_RESULT);
 }
 
+std::vector<Battle::Arrow> Battle::ArrowChoices() const {
+    std::vector<Arrow> arrows = { Arrow::NORMAL };
+    if (mLoadout.fireArrows) {
+        arrows.push_back(Arrow::FIRE);
+    }
+    if (mLoadout.iceArrows) {
+        arrows.push_back(Arrow::ICE);
+    }
+    if (mLoadout.lightArrows) {
+        arrows.push_back(Arrow::LIGHT);
+    }
+    return arrows;
+}
+
+int Battle::ArrowCost(Arrow arrow) const {
+    switch (arrow) {
+        case Arrow::FIRE:
+        case Arrow::ICE:
+            return 4;
+        case Arrow::LIGHT:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+std::string Battle::ArrowName(Arrow arrow) const {
+    switch (arrow) {
+        case Arrow::FIRE:
+            return "Fire Arrow (4 MP)";
+        case Arrow::ICE:
+            return "Ice Arrow (4 MP)";
+        case Arrow::LIGHT:
+            return "Light Arrow (8 MP)";
+        default:
+            return "Arrows (" + std::to_string(mLoadout.arrows) + ")";
+    }
+}
+
+std::vector<Battle::Spell> Battle::SpellChoices() const {
+    std::vector<Spell> spells;
+    if (mLoadout.dinsFire) {
+        spells.push_back(Spell::DINS_FIRE);
+    }
+    if (mLoadout.nayrusLove) {
+        spells.push_back(Spell::NAYRUS_LOVE);
+    }
+    if (mLoadout.faroresWind) {
+        spells.push_back(Spell::FARORES_WIND);
+    }
+    return spells;
+}
+
+int Battle::SpellCost(Spell spell) const {
+    return spell == Spell::NAYRUS_LOVE ? 24 : 12;
+}
+
+std::string Battle::SpellName(Spell spell) const {
+    switch (spell) {
+        case Spell::DINS_FIRE:
+            return "Din's Fire (12 MP)";
+        case Spell::NAYRUS_LOVE:
+            return "Nayru's Love (24 MP)";
+        default:
+            return "Farore's Wind (12 MP)";
+    }
+}
+
+std::vector<int> Battle::BottleChoices() const {
+    std::vector<int> bottles;
+    for (int i = 0; i < (int)mLoadout.bottles.size(); i++) {
+        if (!mLoadout.bottles[i].empty) {
+            bottles.push_back(i);
+        }
+    }
+    return bottles;
+}
+
+std::string Battle::DrinkName(Drink drink) const {
+    switch (drink) {
+        case Drink::RED_POTION:
+            return "Red Potion";
+        case Drink::GREEN_POTION:
+            return "Green Potion";
+        case Drink::BLUE_POTION:
+            return "Blue Potion";
+        case Drink::MILK:
+            return "Lon Lon Milk";
+        case Drink::HALF_MILK:
+            return "Lon Lon Milk (half)";
+        default:
+            return "Fairy";
+    }
+}
+
+void Battle::ResolveSpell(StepResult& result) {
+    mLoadout.magic -= SpellCost(mSpell);
+    result.foe = -1;
+
+    switch (mSpell) {
+        case Spell::DINS_FIRE:
+            mMessage = "Din's Fire engulfs them.";
+            for (Foe& foe : mFoes) {
+                if (foe.Alive()) {
+                    mMessage += DamageFoe(foe, Target::BODY, 30);
+                }
+            }
+            result.sound = Sound::EXPLODE;
+            result.event = Event::DINS_FIRE;
+            break;
+        case Spell::NAYRUS_LOVE:
+            mShielded = true;
+            mMessage = "Nayru's Love surrounds you.";
+            result.sound = Sound::PARRY;
+            result.event = Event::NAYRUS_LOVE;
+            break;
+        case Spell::FARORES_WIND:
+            mFled = true;
+            mMessage = "Farore's Wind carries you away.";
+            result.sound = Sound::CONFIRM;
+            result.event = Event::FARORES_WIND;
+            break;
+    }
+    ShowResult(Phase::ACTION_RESULT);
+}
+
+void Battle::ResolveDrink(StepResult& result) {
+    Bottle& bottle = mLoadout.bottles[mBottle];
+    int limbHeal = 0;
+
+    mMessage = "You drink the " + DrinkName(bottle.drink) + ".";
+    switch (bottle.drink) {
+        case Drink::RED_POTION:
+            result.heal = 999;
+            limbHeal = 40;
+            break;
+        case Drink::GREEN_POTION:
+            mLoadout.magic = mLoadout.magicMax;
+            break;
+        case Drink::BLUE_POTION:
+            result.heal = 999;
+            limbHeal = 40;
+            mLoadout.magic = mLoadout.magicMax;
+            break;
+        case Drink::MILK:
+        case Drink::HALF_MILK:
+            result.heal = 80;
+            limbHeal = 20;
+            break;
+        case Drink::FAIRY:
+            mMessage = "The fairy mends you.";
+            result.heal = 128;
+            limbHeal = 60;
+            break;
+    }
+    for (int& hp : mBody.hp) {
+        if (hp > 0) {
+            hp = std::min(LIMB_MAX_HP, hp + limbHeal);
+        }
+    }
+    if (bottle.drink == Drink::MILK) {
+        bottle.drink = Drink::HALF_MILK;
+    } else {
+        bottle.empty = true;
+    }
+    result.sound = Sound::CONFIRM;
+    result.event = Event::DRINK;
+    ShowResult(Phase::ACTION_RESULT);
+}
+
+void Battle::ChooseBow(StepResult& result) {
+    if (ArrowChoices().size() > 1) {
+        mPhase = Phase::ARROW_MENU;
+        mCursor = 0;
+    } else {
+        mArrow = Arrow::NORMAL;
+        ChooseFoe(result, -1);
+    }
+}
+
 void Battle::ResolveSkill(StepResult& result) {
     bool success = mPressFrame >= mImpact - SkillWindow() + 1 && mPressFrame <= mImpact + 1;
     Foe& foe = mFoes[mFoe];
@@ -568,7 +802,11 @@ void Battle::ResolveDefend(StepResult& result) {
     int wear = mExposed == mAttacker ? 2 : 1;
     bool limbHit = foe.intentLimb != NO_LIMB && mBody.Has(foe.intentLimb);
 
-    if (timed && mPress == Press::PARRY) {
+    if (mShielded) {
+        mMessage = "Nayru's Love turns the blow aside.";
+        result.sound = Sound::PARRY;
+        result.event = Event::BLOCKED;
+    } else if (timed && mPress == Press::PARRY) {
         std::string note = DamageFoe(foe, Target::BODY, 15);
         mMessage = "PERFECT PARRY! You counter." + note;
         result.sound = Sound::PARRY;
@@ -609,6 +847,9 @@ StepResult Battle::Step(const Input& input) {
         case Phase::MENU:
         case Phase::SKILL_MENU:
         case Phase::ATTACK_MENU:
+        case Phase::ARROW_MENU:
+        case Phase::MAGIC_MENU:
+        case Phase::ITEM_MENU:
         case Phase::TOOL_MENU:
         case Phase::ENEMY_SELECT:
         case Phase::TARGET: {
@@ -646,7 +887,7 @@ StepResult Battle::Step(const Input& input) {
                         mPhase = Phase::SKILL_MENU;
                         mCursor = 0;
                     } else if (mCursor == 3) {
-                        mPhase = Phase::TOOL_MENU;
+                        mPhase = Phase::ITEM_MENU;
                         mCursor = 0;
                     } else {
                         mAction = Action::FLEE;
@@ -654,14 +895,40 @@ StepResult Battle::Step(const Input& input) {
                     }
                 } else if (mPhase == Phase::ATTACK_MENU) {
                     mChoice = AttackChoices()[mCursor];
+                    if (mChoice.kind == Choice::Kind::BOW) {
+                        ChooseBow(result);
+                    } else {
+                        ChooseFoe(result, -1);
+                    }
+                } else if (mPhase == Phase::ARROW_MENU) {
+                    mArrow = ArrowChoices()[mCursor];
                     ChooseFoe(result, -1);
+                } else if (mPhase == Phase::MAGIC_MENU) {
+                    mAction = Action::SPELL;
+                    mSpell = SpellChoices()[mCursor];
+                    ChooseFoe(result, -1);
+                } else if (mPhase == Phase::ITEM_MENU) {
+                    int index = mCursor - (ToolChoices().empty() ? 0 : 1);
+                    if (index < 0) {
+                        mPhase = Phase::TOOL_MENU;
+                        mCursor = 0;
+                    } else {
+                        mAction = Action::DRINK;
+                        mBottle = BottleChoices()[index];
+                        ChooseFoe(result, -1);
+                    }
                 } else if (mPhase == Phase::TOOL_MENU) {
                     mAction = Action::TOOL;
                     mTool = ToolChoices()[mCursor];
                     ChooseFoe(result, -1);
                 } else if (mPhase == Phase::SKILL_MENU) {
-                    mAction = mCursor == 0 ? Action::JUMP_SLASH : Action::SHIELD_BASH;
-                    ChooseFoe(result, -1);
+                    if (mCursor == 2) {
+                        mPhase = Phase::MAGIC_MENU;
+                        mCursor = 0;
+                    } else {
+                        mAction = mCursor == 0 ? Action::JUMP_SLASH : Action::SHIELD_BASH;
+                        ChooseFoe(result, -1);
+                    }
                 } else if (mPhase == Phase::ENEMY_SELECT) {
                     ChooseFoe(result, LivingFoes()[mCursor]);
                 } else {
@@ -750,7 +1017,8 @@ StepResult Battle::Step(const Input& input) {
 void Battle::ChooseFoe(StepResult& result, int foe) {
     std::vector<int> living = LivingFoes();
     // Bombs and nuts hit everyone
-    bool everyone = mAction == Action::TOOL && (mTool == Tool::BOMB || mTool == Tool::NUT);
+    bool everyone = (mAction == Action::TOOL && (mTool == Tool::BOMB || mTool == Tool::NUT)) ||
+                    mAction == Action::SPELL || mAction == Action::DRINK;
     if (foe < 0 && living.size() > 1 && !everyone) {
         mPhase = Phase::ENEMY_SELECT;
         mCursor = 0;

@@ -24,7 +24,7 @@ s8 Player_ItemToItemAction(s32 item);
 
 namespace FearHunger {
 
-constexpr size_t MAX_FOES = 3;
+constexpr size_t MAX_FOES = 4;
 
 static Body sBody;
 static Loadout sLoadout;
@@ -175,6 +175,37 @@ static Loadout BuildLoadout() {
     loadout.nuts = Owns(ITEM_NUT) ? AMMO(ITEM_NUT) : 0;
     loadout.boomerang = Owns(ITEM_BOOMERANG);
     loadout.hookshot = INV_CONTENT(ITEM_HOOKSHOT) == ITEM_HOOKSHOT || INV_CONTENT(ITEM_HOOKSHOT) == ITEM_LONGSHOT;
+    loadout.magic = gSaveContext.magicLevel > 0 ? gSaveContext.magic : 0;
+    loadout.magicMax = gSaveContext.magicLevel > 0 ? gSaveContext.magicCapacity : 0;
+    loadout.fireArrows = loadout.bow && Owns(ITEM_ARROW_FIRE);
+    loadout.iceArrows = loadout.bow && Owns(ITEM_ARROW_ICE);
+    loadout.lightArrows = loadout.bow && Owns(ITEM_ARROW_LIGHT);
+    loadout.dinsFire = Owns(ITEM_DINS_FIRE);
+    loadout.nayrusLove = Owns(ITEM_NAYRUS_LOVE);
+    loadout.faroresWind = Owns(ITEM_FARORES_WIND);
+
+    for (int slot = SLOT_BOTTLE_1; slot <= SLOT_BOTTLE_4; slot++) {
+        switch (gSaveContext.inventory.items[slot]) {
+            case ITEM_POTION_RED:
+                loadout.bottles.push_back({ Drink::RED_POTION, slot });
+                break;
+            case ITEM_POTION_GREEN:
+                loadout.bottles.push_back({ Drink::GREEN_POTION, slot });
+                break;
+            case ITEM_POTION_BLUE:
+                loadout.bottles.push_back({ Drink::BLUE_POTION, slot });
+                break;
+            case ITEM_MILK_BOTTLE:
+                loadout.bottles.push_back({ Drink::MILK, slot });
+                break;
+            case ITEM_MILK_HALF:
+                loadout.bottles.push_back({ Drink::HALF_MILK, slot });
+                break;
+            case ITEM_FAIRY:
+                loadout.bottles.push_back({ Drink::FAIRY, slot });
+                break;
+        }
+    }
     return loadout;
 }
 
@@ -185,6 +216,25 @@ static void SpendAmmo(const Loadout& before) {
     Inventory_ChangeAmmo(ITEM_BOMB, sLoadout.bombs - before.bombs);
     Inventory_ChangeAmmo(ITEM_BOMBCHU, sLoadout.bombchus - before.bombchus);
     Inventory_ChangeAmmo(ITEM_NUT, sLoadout.nuts - before.nuts);
+
+    if (sLoadout.magic != before.magic) {
+        gSaveContext.magic = sLoadout.magic;
+    }
+    for (const Bottle& bottle : sLoadout.bottles) {
+        u8 item = ITEM_BOTTLE;
+        if (!bottle.empty) {
+            item = bottle.drink == Drink::HALF_MILK ? ITEM_MILK_HALF : gSaveContext.inventory.items[bottle.slot];
+        }
+        if (gSaveContext.inventory.items[bottle.slot] != item) {
+            gSaveContext.inventory.items[bottle.slot] = item;
+            // The C buttons show bottles too
+            for (int button = 1; button < 8; button++) {
+                if (gSaveContext.equips.cButtonSlots[button - 1] == bottle.slot) {
+                    gSaveContext.equips.buttonItems[button] = item;
+                }
+            }
+        }
+    }
 }
 
 static void StartBattle(Player* player, std::vector<Actor*> foes, bool ambush) {
@@ -291,6 +341,7 @@ static int HitDelay(Event event) {
             return 8;
         case Event::BOMB:
         case Event::BOMBCHU:
+        case Event::DINS_FIRE:
             return 16;
         default:
             return 0;
@@ -311,7 +362,7 @@ static void RunBattle(Player* player) {
     if (result.event != Event::NONE) {
         Arena::OnEvent(result.event, result.foe);
         sHitDelay = HitDelay(result.event);
-        explosive = result.event == Event::BOMB || result.event == Event::BOMBCHU;
+        explosive = result.event == Event::BOMB || result.event == Event::BOMBCHU || result.event == Event::DINS_FIRE;
     }
 
     for (int i = 0; i < static_cast<int>(before.size()); i++) {
@@ -335,6 +386,10 @@ static void RunBattle(Player* player) {
         Arena::SetGlow(sBattle->SelectedFoe(), sBattle->Cursor());
     } else {
         Arena::SetGlow(sBattle->SelectedFoe(), -1);
+    }
+
+    if (result.heal > 0) {
+        Health_ChangeBy(gPlayState, result.heal);
     }
 
     if (result.damage > 0) {
