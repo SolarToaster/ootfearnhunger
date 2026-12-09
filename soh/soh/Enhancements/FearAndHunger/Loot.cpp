@@ -67,7 +67,7 @@ static bool GiveGear() {
     if (missing.empty()) {
         return false;
     }
-    const Gear* gear = missing[Roll(missing.size())];
+    const Gear* gear = missing[Roll(static_cast<int>(missing.size()))];
     Item_Give(gPlayState, gear->item);
     Found(gear->name);
     return true;
